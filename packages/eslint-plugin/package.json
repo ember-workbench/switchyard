@@ -12,11 +12,11 @@
   "author": "Joe Gaudet joe@joegaudet.com",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/joegaudet/switchyard.git",
+    "url": "git+https://github.com/ember-workbench/switchyard.git",
     "directory": "packages/eslint-plugin"
   },
   "homepage": "https://ember-workbench.dev/switchyard/",
-  "bugs": "https://github.com/joegaudet/switchyard/issues",
+  "bugs": "https://github.com/ember-workbench/switchyard/issues",
   "type": "module",
   "types": "./dist/index.d.ts",
   "exports": {

@@ -28,7 +28,7 @@ with `static strict = true`). A decorated method must not have the name of a mem
   whole API reference as Markdown
 - [api.json](https://ember-workbench.dev/switchyard/api/api.json): the API reference as TypeDoc's JSON
   model, for tools
-- [README](https://github.com/joegaudet/switchyard#readme)
+- [README](https://github.com/ember-workbench/switchyard#readme)
 - [Plan and decisions](https://ember-workbench.dev/switchyard/docs/prd/2026-11-21-switchyard-plan/index.html)
 
 ## Packages
