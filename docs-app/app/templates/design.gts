@@ -22,7 +22,7 @@ npx switchyard-skills   # writes the skills and the state machine rule into .cla
   <h2>Example: an order with payment</h2>
   <p>
     The build makes this page from
-    <a href="https://github.com/joegaudet/switchyard/tree/main/docs-app/designs/order">three files</a>.
+    <a href="https://github.com/ember-workbench/switchyard/tree/main/docs-app/designs/order">three files</a>.
     Play a walkthrough, or click the buttons in the rendered UI. The chart, the state readout and
     the log follow each event.
     <a href="./designs/order.html" target="_blank" rel="noopener">Open the full page</a>.

@@ -34,7 +34,7 @@
   "navigationLinks": {
     "Home": "https://ember-workbench.dev/switchyard/",
     "Guide": "https://ember-workbench.dev/switchyard/guide/",
-    "GitHub": "https://github.com/joegaudet/switchyard"
+    "GitHub": "https://github.com/ember-workbench/switchyard"
   },
   "excludeInternal": true,
   "excludePrivate": true,

@@ -40,7 +40,7 @@ export function load(app) {
       about: {
         '@type': 'SoftwareSourceCode',
         name: 'switchyard',
-        codeRepository: 'https://github.com/joegaudet/switchyard',
+        codeRepository: 'https://github.com/ember-workbench/switchyard',
         programmingLanguage: 'TypeScript',
       },
       author: { '@type': 'Person', name: 'Joe Gaudet', url: 'https://joegaudet.com/' },
