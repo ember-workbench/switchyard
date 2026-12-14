@@ -8,9 +8,9 @@ const WorkbenchFooter = <template>
 <li><a href="https://ember-workbench.dev/switchyard/">Home</a></li>
 <li><a href="https://ember-workbench.dev/switchyard/guide/">Guide</a></li>
 <li><a href="https://ember-workbench.dev/switchyard/stories/">Stories</a></li>
-<li><a href="https://github.com/joegaudet/switchyard">GitHub</a></li>
+<li><a href="https://github.com/ember-workbench/switchyard">GitHub</a></li>
 <li><a href="https://ember-workbench.dev/switchyard/llms.txt">llms.txt</a></li>
-<li><a href="https://github.com/joegaudet/switchyard/blob/main/CONTRIBUTING.md">Contributing</a></li>
+<li><a href="https://github.com/ember-workbench/switchyard/blob/main/CONTRIBUTING.md">Contributing</a></li>
 </ul>
 </div>
 <div class="wb-family">

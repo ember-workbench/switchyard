@@ -4,9 +4,9 @@
   "links": [
     ["Guide", "guide/"],
     ["Stories", "stories/"],
-    ["GitHub", "https://github.com/joegaudet/switchyard"],
+    ["GitHub", "https://github.com/ember-workbench/switchyard"],
     ["llms.txt", "llms.txt"],
-    ["Contributing", "https://github.com/joegaudet/switchyard/blob/main/CONTRIBUTING.md"]
+    ["Contributing", "https://github.com/ember-workbench/switchyard/blob/main/CONTRIBUTING.md"]
   ],
   "targets": [
     { "type": "html", "root": "docs/site", "pages": ["index.html"] },
