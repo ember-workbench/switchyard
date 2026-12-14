@@ -1,5 +1,5 @@
 {
-  "repo": "joegaudet/switchyard",
+  "repo": "ember-workbench/switchyard",
   "npm": {
     "packages": "packages/*"
   },
