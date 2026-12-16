@@ -8,6 +8,10 @@ The plan and every design decision is in the PRD page
 phase per PR, TDD throughout. Don't reopen a decision recorded there without asking; if a
 prototype shows one is wrong, say so and record the change in the plan.
 
+## Skillsaw
+
+When working in this repository, use the Skillsaw skills that apply to your task.
+
 ## Plans and decisions
 
 The plan is a skillsaw PRD page: `docs/prd/2026-11-21-switchyard-plan/index.html`. The HTML is
