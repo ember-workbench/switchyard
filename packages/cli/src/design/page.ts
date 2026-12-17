@@ -54,6 +54,27 @@ function href(link: { label: string; href: string }): string {
   return `<a href="${esc(link.href)}">${esc(link.label)}</a>`
 }
 
+/** The table rows of the transitions, with the reason of each. */
+function transitionRows(result: Analysis): string {
+  return result.graph.transitions
+    .map(t => {
+      const guard = t.guard ? ` <code>[${esc(t.guard)}]</code>` : ''
+      const reason = result.reasons[`${t.event}@${t.source}`] ?? ''
+      return `<tr><td><code>${esc(t.source || 'root')}</code></td><td><code>${esc(t.event)}</code>${guard}</td><td><code>${esc(t.target ?? '(stays)')}</code></td><td>${esc(reason)}</td></tr>`
+    })
+    .join('')
+}
+
+/** The table rows of the changelog. */
+function changelogRows(log: Analysis['changelog']): string {
+  return log
+    .map(
+      r =>
+        `<tr><td class="num">${esc(r.date)}</td><td>${esc(r.author)}</td><td>${esc(r.change)}</td></tr>`,
+    )
+    .join('')
+}
+
 /**
  * The page for a design, from its analysis and the page script. When the repo has a skillsaw
  * livery, the page uses its name, logo, colours and fonts.
@@ -76,11 +97,6 @@ export function page(dir: string, result: Analysis, bundle: string, run?: RunSum
     ...data
   } = result
   const states = (svg.match(/data-state="/g) ?? []).length
-  const rows = result.graph.transitions.map(t => {
-    const guard = t.guard ? ` <code>[${esc(t.guard)}]</code>` : ''
-    const reason = result.reasons[`${t.event}@${t.source}`] ?? ''
-    return `<tr><td><code>${esc(t.source || 'root')}</code></td><td><code>${esc(t.event)}</code>${guard}</td><td><code>${esc(t.target ?? '(stays)')}</code></td><td>${esc(reason)}</td></tr>`
-  })
   const log = result.changelog
   const values: Record<string, string> = {
     TITLE: esc(result.title),
@@ -98,15 +114,10 @@ export function page(dir: string, result: Analysis, bundle: string, run?: RunSum
     LIVERY: liveryHead(livery),
     UI: readFileSync(join(dir, 'ui.html'), 'utf8'),
     SVG: svg,
-    TRANSITIONS: rows.join(''),
+    TRANSITIONS: transitionRows(result),
     SCREENS: screens.map(screenRow).join(''),
     RUN: runLine(run, result),
-    CHANGELOG: log
-      .map(
-        r =>
-          `<tr><td class="num">${esc(r.date)}</td><td>${esc(r.author)}</td><td>${esc(r.change)}</td></tr>`,
-      )
-      .join(''),
+    CHANGELOG: changelogRows(log),
     DATA: JSON.stringify(data).replace(/</g, '\\u003c'),
     BUNDLE: bundle,
   }
