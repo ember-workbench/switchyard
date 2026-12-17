@@ -211,10 +211,24 @@ function snapshotNode(nodes: Map<string, Node>, path: string): Node {
   return n
 }
 
+function snapshotHistory(nodes: Map<string, Node>, snap: Snapshot) {
+  return Object.entries(snap.history ?? {}).map(([id, paths]) => {
+    const h = nodes.get(id)
+    if (h?.type !== 'history') throw new Error(`Snapshot names unknown history state "${id}"`)
+    return [h, paths.map(p => snapshotNode(nodes, p))] as const
+  })
+}
+
+/** The path of the snapshot that is, or is inside, state `k`. */
+const activeOwner = (snap: Snapshot, leaves: Node[]) => (k: Node) =>
+  snap.configuration.find((_p, i) => leaves[i] === k || isDescendant(leaves[i]!, k))
+
 /** A compound state with two active children is a snapshot that cannot be real. */
-function assertOneChildActive(root: Node, toEnter: Set<Node>, snap: Snapshot, leaves: Node[]) {
-  const from = (k: Node) =>
-    snap.configuration.find((_p, i) => leaves[i] === k || isDescendant(leaves[i]!, k))
+function assertOneChildActive(
+  root: Node,
+  toEnter: Set<Node>,
+  from: (k: Node) => string | undefined,
+) {
   for (const c of [root, ...toEnter]) {
     if (c.type !== 'compound') continue
     const kids = c.children.filter(k => toEnter.has(k))
@@ -275,6 +289,71 @@ export function createInterpreter(
     }
   }
 
+  // Runs one step with `processing` set; a stop made during the step exits the states after it.
+  function processStep(step: () => void) {
+    processing = true
+    try {
+      step()
+    } finally {
+      processing = false
+      if (stopped()) exitAll()
+    }
+  }
+
+  function startMachine() {
+    status = 'active'
+    processStep(enterInitial)
+  }
+
+  function enterInitial() {
+    run(root.entry)
+    const targets = root.type === 'parallel' ? root.children.filter(isState) : [root.initial!]
+    enterStates([transition(root, undefined, targets)])
+    runToStable()
+    endMacrostep()
+    if (!stopped()) notify()
+    drain()
+  }
+
+  function readSnapshot(): Required<Snapshot> {
+    return {
+      status,
+      configuration: [...configuration]
+        .filter(isAtomic)
+        .sort(byDocumentOrder)
+        .map(n => n.id),
+      history: Object.fromEntries([...historyValue].map(([h, ns]) => [h.id, ns.map(n => n.id)])),
+    }
+  }
+
+  function restoreSnapshot(snap: Snapshot) {
+    const leaves = snap.configuration.map(nodeAt)
+    const history = snapshotHistory(nodes, snap)
+    const toEnter = new Set<Node>()
+    historyValue.clear()
+    for (const [h, ns] of history) historyValue.set(h, [...ns])
+    for (const n of leaves) {
+      addDescendantStatesToEnter(n, toEnter)
+      addAncestorStatesToEnter(n, root, toEnter)
+    }
+    if (root.type === 'parallel') addMissingRegions(root, toEnter)
+    assertOneChildActive(root, toEnter, activeOwner(snap, leaves))
+    halt()
+    configuration.clear()
+    status = snap.status === 'done' ? 'done' : 'active'
+    for (const n of [...toEnter].sort(byDocumentOrder)) {
+      configuration.add(n)
+      if (status === 'active') activate(n)
+    }
+    processStep(settleRestored)
+  }
+
+  function settleRestored() {
+    endMacrostep()
+    notify()
+    drain()
+  }
+
   const interpreter: Interpreter = {
     get status() {
       return status
@@ -294,34 +373,14 @@ export function createInterpreter(
       )
     },
     start() {
-      if (status !== 'idle') return this
-      status = 'active'
-      processing = true
-      try {
-        run(root.entry)
-        const targets = root.type === 'parallel' ? root.children.filter(isState) : [root.initial!]
-        enterStates([transition(root, undefined, targets)])
-        runToStable()
-        endMacrostep()
-        if (!stopped()) notify()
-        drain()
-      } finally {
-        processing = false
-        if (stopped()) exitAll()
-      }
+      if (status === 'idle') startMachine()
       return this
     },
     send(e) {
       if (status === 'stopped' || status === 'done') return this
       externalQueue.push(e)
       if (status === 'active' && !processing) {
-        processing = true
-        try {
-          drain()
-        } finally {
-          processing = false
-          if (stopped()) exitAll()
-        }
+        processStep(drain)
       }
       return this
     },
@@ -334,48 +393,9 @@ export function createInterpreter(
       else halt()
       return this
     },
-    snapshot() {
-      return {
-        status,
-        configuration: [...configuration]
-          .filter(isAtomic)
-          .sort(byDocumentOrder)
-          .map(n => n.id),
-        history: Object.fromEntries([...historyValue].map(([h, ns]) => [h.id, ns.map(n => n.id)])),
-      }
-    },
+    snapshot: readSnapshot,
     restore(snap) {
-      const leaves = snap.configuration.map(nodeAt)
-      const history = Object.entries(snap.history ?? {}).map(([id, paths]) => {
-        const h = nodes.get(id)
-        if (h?.type !== 'history') throw new Error(`Snapshot names unknown history state "${id}"`)
-        return [h, paths.map(nodeAt)] as const
-      })
-      const toEnter = new Set<Node>()
-      historyValue.clear()
-      for (const [h, ns] of history) historyValue.set(h, [...ns])
-      for (const n of leaves) {
-        addDescendantStatesToEnter(n, toEnter)
-        addAncestorStatesToEnter(n, root, toEnter)
-      }
-      if (root.type === 'parallel') addMissingRegions(root, toEnter)
-      assertOneChildActive(root, toEnter, snap, leaves)
-      halt()
-      configuration.clear()
-      status = snap.status === 'done' ? 'done' : 'active'
-      for (const n of [...toEnter].sort(byDocumentOrder)) {
-        configuration.add(n)
-        if (status === 'active') activate(n)
-      }
-      processing = true
-      try {
-        endMacrostep()
-        notify()
-        drain()
-      } finally {
-        processing = false
-        if (stopped()) exitAll()
-      }
+      restoreSnapshot(snap)
       return this
     },
     subscribe(listener) {
@@ -429,8 +449,10 @@ export function createInterpreter(
     if (status === 'done') return halt()
     const states = [...toInvoke].sort(byDocumentOrder)
     toInvoke.clear()
-    for (const s of states)
-      if (configuration.has(s)) for (const inv of s.invokes) startActor(s, inv.id, inv.config)
+    for (const s of states) {
+      if (!configuration.has(s)) continue
+      for (const inv of s.invokes) startActor(s, inv.id, inv.config)
+    }
   }
 
   function startActor(node: Node, id: string, config: InvokeConfig) {
@@ -768,13 +790,17 @@ function setInitial(n: Node, cfg: StateConfig, keys: string[]) {
     throw new Error(`State "${id || '(root)'}": an initial history state needs a target`)
 }
 
+function assertKey(key: string | undefined) {
+  if (key?.includes('.')) throw new Error(`State key "${key}" cannot contain "."`)
+}
+
 function buildNode(
   b: BuildState,
   cfg: StateConfig,
   key: string | undefined,
   parent: Node | undefined,
 ): Node {
-  if (key?.includes('.')) throw new Error(`State key "${key}" cannot contain "."`)
+  assertKey(key)
   const id = parent?.id ? `${parent.id}.${key}` : (key ?? '')
   const keys = Object.keys(cfg.states ?? {})
   const n: Node = {
@@ -809,6 +835,19 @@ function resolveTargets(
   })
 }
 
+type Invocation = Node['invokes'][number]
+type Described = readonly [string | undefined, TransitionConfig]
+
+const described = (
+  entries: [string, TransitionConfig | TransitionConfig[]][],
+  nameOf: (key: string) => string,
+): Described[] => entries.flatMap(([key, ts]) => [ts].flat().map(t => [nameOf(key), t] as const))
+
+const invokeTransitions = ({ id, config }: Invocation): Described[] => [
+  ...(config.onDone ? [[`xstate.done.actor.${id}`, config.onDone] as const] : []),
+  ...(config.onError ? [[`xstate.error.actor.${id}`, config.onError] as const] : []),
+]
+
 function addTransitions(byId: Map<string, Node>, n: Node, cfg: StateConfig) {
   const make = (event: string | undefined, t: TransitionConfig): Transition => ({
     source: n,
@@ -818,15 +857,13 @@ function addTransitions(byId: Map<string, Node>, n: Node, cfg: StateConfig) {
     actions: t.actions ?? [],
     reenter: t.reenter ?? false,
   })
-  for (const [event, ts] of Object.entries(cfg.on ?? {}))
-    for (const t of [ts].flat()) n.transitions.push(make(event, t))
-  for (const t of cfg.always ?? []) n.transitions.push(make(undefined, t))
-  for (const [ms, ts] of Object.entries(cfg.after ?? {}))
-    for (const t of [ts].flat()) n.transitions.push(make(afterEvent(ms, n), t))
-  for (const { id, config: inv } of n.invokes) {
-    if (inv.onDone) n.transitions.push(make(`xstate.done.actor.${id}`, inv.onDone))
-    if (inv.onError) n.transitions.push(make(`xstate.error.actor.${id}`, inv.onError))
-  }
+  const listed: Described[] = [
+    ...described(Object.entries(cfg.on ?? {}), key => key),
+    ...(cfg.always ?? []).map(t => [undefined, t] as const),
+    ...described(Object.entries(cfg.after ?? {}), ms => afterEvent(ms, n)),
+    ...n.invokes.flatMap(invokeTransitions),
+  ]
+  for (const [event, t] of listed) n.transitions.push(make(event, t))
 }
 
 function historyFallback(byId: Map<string, Node>, n: Node, cfg: StateConfig): Transition {
