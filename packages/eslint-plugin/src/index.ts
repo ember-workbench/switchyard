@@ -11,13 +11,17 @@ interface N {
 const node = (v: unknown) => v as N
 const isNode = (v: unknown): v is N => isObject(v) && isString((v as N).type)
 
+/** The child nodes of a node, in key order. The `parent` key is skipped. */
+function childNodes(root: N): N[] {
+  return Object.entries(root)
+    .filter(([key]) => key !== 'parent')
+    .flatMap(([, value]) => (Array.isArray(value) ? value : [value]))
+    .filter(isNode)
+}
+
 function walk(root: N, visit: (n: N, ancestors: N[]) => void, ancestors: N[] = []) {
   visit(root, ancestors)
-  for (const [key, value] of Object.entries(root)) {
-    if (key === 'parent') continue
-    for (const child of Array.isArray(value) ? value : [value])
-      if (isNode(child)) walk(child, visit, [...ancestors, root])
-  }
+  for (const child of childNodes(root)) walk(child, visit, [...ancestors, root])
 }
 
 const name = (n: unknown): string | undefined => {
@@ -35,27 +39,58 @@ function memberRef(n: unknown): [string, string] | undefined {
   return object && property ? [object, property] : undefined
 }
 
+/** True for `static Y = cls.of('y')`. */
+function isStateMember(m: N, cls: string): boolean {
+  if (m.type !== 'PropertyDefinition' || !m['static']) return false
+  const value = node(m['value'])
+  const callee = value?.type === 'CallExpression' ? memberRef(value['callee']) : undefined
+  return callee?.[0] === cls && callee[1] === 'of'
+}
+
+const classMembers = (cls: N) => node(cls['body'])['body'] as N[]
+
 /** Every `class E extends State` in the file, with its members in declaration order. */
 function stateEnums(program: N): Map<string, string[]> {
   const enums = new Map<string, string[]>()
   walk(program, n => {
     if (n.type !== 'ClassDeclaration' || superName(n) !== 'State') return
     const cls = name(n['id'])!
-    const members: string[] = []
-    for (const m of node(n['body'])['body'] as N[]) {
-      const value = node(m['value'])
-      const callee = value?.type === 'CallExpression' ? memberRef(value['callee']) : undefined
-      if (
-        m.type === 'PropertyDefinition' &&
-        m['static'] &&
-        callee?.[0] === cls &&
-        callee[1] === 'of'
-      )
-        members.push(name(m['key'])!)
-    }
-    enums.set(cls, members)
+    enums.set(
+      cls,
+      classMembers(n)
+        .filter(m => isStateMember(m, cls))
+        .map(m => name(m['key'])!),
+    )
   })
   return enums
+}
+
+/** The `E.M` that a transition option (`to`, `onDone`, `onError`) targets, as `E.M`. */
+function transitionTarget(n: N): string | undefined {
+  if (n.type !== 'Property' || !['to', 'onDone', 'onError'].includes(name(n['key']) ?? ''))
+    return undefined
+  let value = node(n['value'])
+  if (value.type === 'CallExpression' && name(value['callee']) === 'history')
+    value = node((value['arguments'] as N[])[0])
+  return memberRef(value)?.join('.')
+}
+
+/** The enums that a machine uses, and the `E.M` names that a transition targets. */
+function stateUsage(root: N, enums: Map<string, string[]>) {
+  const used = new Set<string>()
+  const targeted = new Set<string>()
+  walk(root, (n, ancestors) => {
+    const ref = memberRef(n)
+    if (
+      ref &&
+      enums.has(ref[0]) &&
+      ancestors.some(a => a.type === 'ClassDeclaration' && superName(a) === 'Machine')
+    )
+      used.add(ref[0])
+    const target = transitionTarget(n)
+    if (target) targeted.add(target)
+  })
+  return { used, targeted }
 }
 
 const noUnreachableState: Rule.RuleModule = {
@@ -69,30 +104,13 @@ const noUnreachableState: Rule.RuleModule = {
       'Program:exit'(program) {
         const root = node(program)
         const enums = stateEnums(root)
-        const used = new Set<string>()
-        const targeted = new Set<string>()
-        walk(root, (n, ancestors) => {
-          const ref = memberRef(n)
-          if (
-            ref &&
-            enums.has(ref[0]) &&
-            ancestors.some(a => a.type === 'ClassDeclaration' && superName(a) === 'Machine')
-          )
-            used.add(ref[0])
-          if (n.type !== 'Property' || !['to', 'onDone', 'onError'].includes(name(n['key']) ?? ''))
-            return
-          let value = node(n['value'])
-          if (value.type === 'CallExpression' && name(value['callee']) === 'history')
-            value = node((value['arguments'] as N[])[0])
-          const target = memberRef(value)
-          if (target) targeted.add(target.join('.'))
-        })
+        const { used, targeted } = stateUsage(root, enums)
         walk(root, n => {
           if (n.type !== 'ClassDeclaration' || superName(n) !== 'State') return
           const cls = name(n['id'])!
           if (!used.has(cls)) return
           const [, ...rest] = enums.get(cls)!
-          for (const m of node(n['body'])['body'] as N[]) {
+          for (const m of classMembers(n)) {
             const member = name(m['key'])
             if (member && rest.includes(member) && !targeted.has(`${cls}.${member}`))
               context.report({
@@ -119,7 +137,9 @@ const noUnknownGuard: Rule.RuleModule = {
         // A subclass of another machine may inherit its getters; only direct Machines are checked.
         if (superName(c) !== 'Machine') return
         const members = new Set(
-          (node(c['body'])['body'] as N[]).map(m => name(m['key'])).filter(Boolean),
+          classMembers(c)
+            .map(m => name(m['key']))
+            .filter(Boolean),
         )
         const check = (value: N) => {
           if (value.type === 'Literal' && isString(value['value'])) {
@@ -183,6 +203,28 @@ const EQUALITY = ['===', '!==', '==', '!=']
 // Rewritten without parentheses only when the other side is already a plain reference.
 const PLAIN = ['Identifier', 'MemberExpression', 'ThisExpression']
 
+/** The predicate of a comparison, and the `!` that it needs. Empty when there is no predicate. */
+function choosePredicate(
+  has: Set<string>,
+  member: string,
+  negated: boolean,
+): [string, string] | [] {
+  const [is, isNot] = [`is${member}`, `isNot${member}`]
+  const [first, second] = negated ? [isNot, is] : [is, isNot]
+  if (has.has(first)) return [first, '']
+  if (has.has(second)) return [second, '!']
+  return []
+}
+
+/** The state reference of a comparison, and the other side. */
+function comparedState(b: N, members: Map<string, Set<string>>) {
+  const left = memberRef(b['left'])
+  const onLeft = left !== undefined && members.has(left[0])
+  const ref = onLeft ? left : memberRef(b['right'])
+  const other = onLeft ? b['right'] : b['left']
+  return ref && members.has(ref[0]) ? { ref, other } : undefined
+}
+
 const preferStatePredicate: Rule.RuleModule = {
   meta: {
     type: 'suggestion',
@@ -207,31 +249,15 @@ const preferStatePredicate: Rule.RuleModule = {
         const b = node(expr)
         const operator = b['operator'] as string
         if (!EQUALITY.includes(operator)) return
-        const left = memberRef(b['left'])
-        const onLeft = left !== undefined && members.has(left[0])
-        const ref = onLeft ? left : memberRef(b['right'])
-        const other = onLeft ? b['right'] : b['left']
-        if (!ref || !members.has(ref[0])) return
-        const [cls, member] = ref
-        const has = members.get(cls)!
-        const negated = operator.startsWith('!')
-        const [is, isNot] = [`is${member}`, `isNot${member}`]
-        const [pred, bang] = negated
-          ? has.has(isNot)
-            ? [isNot, '']
-            : has.has(is)
-              ? [is, '!']
-              : []
-          : has.has(is)
-            ? [is, '']
-            : has.has(isNot)
-              ? [isNot, '!']
-              : []
+        const compared = comparedState(b, members)
+        if (!compared) return
+        const [cls, member] = compared.ref
+        const [pred, bang] = choosePredicate(members.get(cls)!, member, operator.startsWith('!'))
         const source = context.sourceCode
-        const text = `${bang}${source.getText(other as never)}.${pred}`
-        const fixable = pred && PLAIN.includes(node(other).type)
+        const text = `${bang}${source.getText(compared.other as never)}.${pred}`
+        const fixable = pred && PLAIN.includes(node(compared.other).type)
         const use = !pred
-          ? `add an \`@is()\` predicate \`${is}\``
+          ? `add an \`@is()\` predicate \`is${member}\``
           : fixable
             ? `\`${text}\``
             : `\`.${pred}\``
@@ -260,7 +286,7 @@ const stateBrand: Rule.RuleModule = {
         const c = node(cls)
         if (superName(c) !== 'State') return
         const body = node(c['body'])
-        const members = body['body'] as N[]
+        const members = classMembers(c)
         const branded = members.some(
           m => name(m['key']) === 'brand' && m['accessibility'] === 'private',
         )
