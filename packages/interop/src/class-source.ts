@@ -68,7 +68,7 @@ function memberOptions(ctx: SourceContext, c: XStateNode, childPath: string) {
     ctx.unsupported.push(`state "${childPath}" is parallel; only the root can be`)
   else if (c.states) {
     child = `${ctx.name}${pascal(childPath)}`
-    declareEnum(ctx, c, childPath, child)
+    declareEnum(ctx, { node: c, path: childPath, className: child })
     opts.push(`children: ${child}`)
     const h = Object.entries(c.states).find(([, s]) => s.type === 'history')
     if (h) {
@@ -80,7 +80,15 @@ function memberOptions(ctx: SourceContext, c: XStateNode, childPath: string) {
   return { opts, child }
 }
 
-function declareEnum(ctx: SourceContext, n: XStateNode, path: string, className: string) {
+/** One enum to write: the node that has the states, its path, and the class name. */
+interface EnumSite {
+  node: XStateNode
+  path: string
+  className: string
+}
+
+function declareEnum(ctx: SourceContext, site: EnumSite) {
+  const { node: n, path, className } = site
   const members: string[] = []
   const children: string[] = []
   for (const k of enumKeys(n)) {
@@ -99,11 +107,12 @@ function declareEnum(ctx: SourceContext, n: XStateNode, path: string, className:
 }
 
 function declareRegions(ctx: SourceContext, json: XStateNode) {
-  if (json.type !== 'parallel') return declareEnum(ctx, json, '', `${ctx.name}State`)
+  if (json.type !== 'parallel')
+    return declareEnum(ctx, { node: json, path: '', className: `${ctx.name}State` })
   for (const [k, r] of Object.entries(json.states ?? {})) {
     if (!isIdentifier(k)) throw new Error(`Region "${oneLine(k)}" is not an identifier`)
     const cls = `${ctx.name}${pascal(k)}`
-    declareEnum(ctx, r, k, cls)
+    declareEnum(ctx, { node: r, path: k, className: cls })
     ctx.regions.push([k, cls])
   }
 }
@@ -130,13 +139,15 @@ function placeParts(ctx: SourceContext, source: string | undefined, target: stri
   return parts
 }
 
+/** The state that a transition leaves, and the words that name it in a message. */
+interface TransitionSite {
+  source: string | undefined
+  where: string
+}
+
 /** The decorator options of a transition, or `undefined` for one that the DSL cannot express. */
-function options(
-  ctx: SourceContext,
-  source: string | undefined,
-  t: XStateTransition,
-  where: string,
-) {
+function options(ctx: SourceContext, t: XStateTransition, site: TransitionSite) {
+  const { source, where } = site
   const targets = list(t.target).map(x => ctx.resolve(source ?? '', x))
   if (targets.length > 1) {
     ctx.unsupported.push(`${where} has several targets`)
@@ -152,8 +163,12 @@ function options(
   return `{ ${parts.join(', ')} }`
 }
 
-function addEvent(ctx: SourceContext, event: string, t: XStateTransition, path: string) {
-  const opts = options(ctx, path || undefined, t, `"${event}" on "${rootName(path)}"`)
+function addEvent(ctx: SourceContext, t: XStateTransition, at: { event: string; path: string }) {
+  const { event, path } = at
+  const opts = options(ctx, t, {
+    source: path || undefined,
+    where: `"${event}" on "${rootName(path)}"`,
+  })
   if (!opts) return
   ctx.imports.add('transition')
   // `stop` or `media.ended` cannot be the method's name; the method says which event it sends.
@@ -166,12 +181,15 @@ function addEvent(ctx: SourceContext, event: string, t: XStateTransition, path: 
 
 function walkOn(ctx: SourceContext, n: XStateNode, path: string) {
   for (const [event, ts] of Object.entries(n.on ?? {}))
-    for (const t of transitionsOf(ts)) addEvent(ctx, event, t, path)
+    for (const t of transitionsOf(ts)) addEvent(ctx, t, { event, path })
 }
 
 function walkAlways(ctx: SourceContext, n: XStateNode, path: string) {
   transitionsOf(n.always).forEach((t, i) => {
-    const opts = options(ctx, path || undefined, t, `always on "${rootName(path)}"`)
+    const opts = options(ctx, t, {
+      source: path || undefined,
+      where: `always on "${rootName(path)}"`,
+    })
     if (!opts) return
     ctx.imports.add('always')
     ctx.members.push(`  @always(${opts})\n  always${pascal(path || 'root')}${i || ''}() {}`)
@@ -181,7 +199,10 @@ function walkAlways(ctx: SourceContext, n: XStateNode, path: string) {
 function walkAfter(ctx: SourceContext, n: XStateNode, path: string) {
   for (const [ms, ts] of Object.entries(n.after ?? {})) {
     for (const t of transitionsOf(ts)) {
-      const opts = options(ctx, path || undefined, t, `after ${ms} on "${rootName(path)}"`)
+      const opts = options(ctx, t, {
+        source: path || undefined,
+        where: `after ${ms} on "${rootName(path)}"`,
+      })
       if (!opts) continue
       ctx.imports.add('after')
       // A key that isn't a number names a delay: a getter, as `@after('getterName')` reads it.
@@ -234,15 +255,19 @@ function walkInvoke(ctx: SourceContext, n: XStateNode, path: string) {
   }
 }
 
-function walk(ctx: SourceContext, n: XStateNode, path: string) {
-  walkOn(ctx, n, path)
-  walkAlways(ctx, n, path)
-  walkAfter(ctx, n, path)
+function walkActors(ctx: SourceContext, n: XStateNode, path: string) {
   if (path) {
     walkEntryExit(ctx, n, path)
     walkInvoke(ctx, n, path)
   } else if (n.entry || n.exit || n.invoke) ctx.unsupported.push('root entry, exit and invoke')
   if ((n as { onDone?: unknown }).onDone) ctx.unsupported.push(`onDone of "${rootName(path)}"`)
+}
+
+function walk(ctx: SourceContext, n: XStateNode, path: string) {
+  walkOn(ctx, n, path)
+  walkAlways(ctx, n, path)
+  walkAfter(ctx, n, path)
+  walkActors(ctx, n, path)
   for (const [k, c] of Object.entries(n.states ?? {}))
     if (c.type !== 'history') walk(ctx, c, path ? `${path}.${k}` : k)
 }

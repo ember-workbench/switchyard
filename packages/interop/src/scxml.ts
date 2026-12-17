@@ -260,15 +260,19 @@ const idOf = (path: string) => path.replace(/\$/g, '_')
 const logsOf = (actions: Action[] | undefined, depth: number) =>
   (actions ?? []).map(a => `${pad(depth)}<log label="${esc(a.name)}"/>`)
 
-function writeTransition(w: Writer, event: string | undefined, t: TransitionConfig, depth: number) {
+function transitionAttrs(event: string | undefined, t: TransitionConfig): string[] {
   const targets = [t.target ?? []].flat()
   if (t.guard && !t.guard.name) throw new Error('An unnamed guard cannot be written as a cond')
-  const attrs = [
+  return [
     event !== undefined ? `event="${esc(event)}"` : '',
     t.guard ? `cond="${esc(t.guard.name)}"` : '',
     targets.length ? `target="${esc(targets.map(idOf).join(' '))}"` : '',
     targets.length && !t.reenter ? 'type="internal"' : '',
   ].filter(Boolean)
+}
+
+function writeTransition(w: Writer, event: string | undefined, t: TransitionConfig, depth: number) {
+  const attrs = transitionAttrs(event, t)
   const body = logsOf(t.actions, depth + 1)
   w.lines.push(
     body.length

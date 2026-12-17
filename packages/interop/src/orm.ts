@@ -86,7 +86,8 @@ function initialLeaf(root: StateConfig): string {
   return initial
 }
 
-function columnOf(key: string, root: StateConfig, prefix: string, name: string): Column {
+function columnOf(root: StateConfig, at: { key: string; prefix: string; name: string }): Column {
+  const { key, prefix, name } = at
   const values = leafValues(root, prefix)
   if (!values.length) throw new Error(`"${prefix || name}" has no states`)
   const final = Object.keys(root.states ?? {}).filter(k => root.states![k]!.type === 'final')
@@ -98,8 +99,8 @@ function tableOf(input: MachineClass | MachineConfig, record?: string): Table {
   const name = identifier(record ?? (isFunction(input) ? input.name : 'Machine'))
   const regions = config.type === 'parallel'
   const columns = regions
-    ? Object.entries(config.states ?? {}).map(([k, c]) => columnOf(k, c, k, name))
-    : [columnOf('state', config, '', name)]
+    ? Object.entries(config.states ?? {}).map(([k, c]) => columnOf(c, { key: k, prefix: k, name }))
+    : [columnOf(config, { key: 'state', prefix: '', name })]
   if (regions && columns.some(c => c.key === 'id'))
     throw new Error('A region cannot have the name "id": "id" is the primary key of the row')
   return { name, regions, columns }
