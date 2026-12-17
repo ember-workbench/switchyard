@@ -75,19 +75,18 @@ function changelogRows(log: Analysis['changelog']): string {
     .join('')
 }
 
-/**
- * The page for a design, from its analysis and the page script. When the repo has a skillsaw
- * livery, the page uses its name, logo, colours and fonts.
- */
-export function page(dir: string, result: Analysis, bundle: string, run?: RunSummary): string {
-  const livery = findLivery(dir)
-  const screens = run?.screens ?? screenResults(result)
+/** The chart, with the result of each screen on the state that it belongs to. */
+function resultSvg(result: Analysis, screens: ScreenResult[]): string {
   const resultOf = new Map(screens.map(s => [s.state, s.result]))
-  const svg = result.svg
+  return result.svg
     .replace(/<style>.*?<\/style>/gs, '')
     .replace(/data-state="([^"]*)"/g, (all, id: string) =>
       resultOf.has(id) ? `${all} data-result="${resultOf.get(id)}"` : all,
     )
+}
+
+/** The analysis as the JSON that the page script reads. */
+function pageData(result: Analysis): string {
   const {
     svg: _svg,
     problems: _problems,
@@ -96,9 +95,25 @@ export function page(dir: string, result: Analysis, bundle: string, run?: RunSum
     source: _source,
     ...data
   } = result
+  return JSON.stringify(data).replace(/</g, '\\u003c')
+}
+
+/** What a page needs, apart from the design folder. */
+interface PageParts {
+  dir: string
+  result: Analysis
+  bundle: string
+  run: RunSummary | undefined
+  screens: ScreenResult[]
+  svg: string
+}
+
+/** The text of each `{{KEY}}` of the template. */
+function pageValues({ dir, result, bundle, run, screens, svg }: PageParts): Record<string, string> {
+  const livery = findLivery(dir)
   const states = (svg.match(/data-state="/g) ?? []).length
   const log = result.changelog
-  const values: Record<string, string> = {
+  return {
     TITLE: esc(result.title),
     NAME: esc(result.name),
     SUMMARY: esc(result.summary),
@@ -118,9 +133,18 @@ export function page(dir: string, result: Analysis, bundle: string, run?: RunSum
     SCREENS: screens.map(screenRow).join(''),
     RUN: runLine(run, result),
     CHANGELOG: changelogRows(log),
-    DATA: JSON.stringify(data).replace(/</g, '\\u003c'),
+    DATA: pageData(result),
     BUNDLE: bundle,
   }
+}
+
+/**
+ * The page for a design, from its analysis and the page script. When the repo has a skillsaw
+ * livery, the page uses its name, logo, colours and fonts.
+ */
+export function page(dir: string, result: Analysis, bundle: string, run?: RunSummary): string {
+  const screens = run?.screens ?? screenResults(result)
+  const values = pageValues({ dir, result, bundle, run, screens, svg: resultSvg(result, screens) })
   const template = readFileSync(join(assets, 'player.html'), 'utf8')
   for (const key of Object.keys(values))
     if (!template.includes(`{{${key}}}`)) throw new DesignError(`player.html has no {{${key}}}`)
