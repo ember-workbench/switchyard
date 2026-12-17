@@ -242,6 +242,9 @@ async function convert(command: string, file: string, values: Parsed['values']):
   })
 }
 
+const isCommand = (command: string | undefined): command is string =>
+  ['diagram', 'export', 'import'].includes(command ?? '')
+
 /** The CLI, testable: returns the exit code and writes to `out`. */
 export async function run(argv: string[], out: Out): Promise<number> {
   let parsed: Parsed
@@ -254,7 +257,7 @@ export async function run(argv: string[], out: Out): Promise<number> {
   const { values, positionals } = parsed
   if (positionals[0] === 'design' && !values.help) return runDesign(parsed, out)
   const [command, file] = positionals
-  if (values.help || !command || !file || !['diagram', 'export', 'import'].includes(command)) {
+  if (values.help || !file || !isCommand(command)) {
     out.write(USAGE)
     return values.help ? 0 : 1
   }

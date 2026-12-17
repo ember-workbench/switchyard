@@ -97,35 +97,41 @@ const ctx: Ctx<Machine> = {
   render: () => render(),
 }
 
+type Microstep = {
+  type: string
+  transitions?: { source: string; targets: string[]; eventType?: string }[]
+  event?: { type: string }
+}
+
+/** Records the transitions of one microstep of the machine in the pending log entry. */
+function recordStep(step: Microstep): void {
+  if (!pending || step.type !== '@xstate.microstep') return
+  for (const t of step.transitions ?? []) {
+    const target = t.targets[0]
+    const same = (g: GraphTransition) =>
+      g.source === t.source && (g.target ?? g.source) === (target ?? t.source)
+    // An eventless transition runs in the step of the event before it.
+    const match =
+      data.graph.transitions.find(g => same(g) && g.event === step.event?.type) ??
+      data.graph.transitions.find(g => same(g) && g.event === 'always')
+    pending.edges.push(
+      match ?? { source: t.source, target, event: step.event?.type ?? '?', actions: [] },
+    )
+  }
+}
+
+/** The text of an emit: its name and its payload, without `type`. */
+function emitText(name: string, e: unknown): string {
+  const payload = isPlainObject(e) ? Object.entries(e).filter(([k]) => k !== 'type') : []
+  return `${name}(${payload.map(([k, v]) => `${k}: ${fmt(v)}`).join(', ')})`
+}
+
 function boot(): void {
   for (const [k, v] of Object.entries(d.inputs ?? {})) input[k] = v.value
   for (const k of Object.keys(ctx.store)) delete ctx.store[k]
   m = d.create(input)
-  m.inspect(e => {
-    const step = e as {
-      type: string
-      transitions?: { source: string; targets: string[]; eventType?: string }[]
-      event?: { type: string }
-    }
-    if (!pending || step.type !== '@xstate.microstep') return
-    for (const t of step.transitions ?? []) {
-      const target = t.targets[0]
-      const same = (g: GraphTransition) =>
-        g.source === t.source && (g.target ?? g.source) === (target ?? t.source)
-      // An eventless transition runs in the step of the event before it.
-      const match =
-        data.graph.transitions.find(g => same(g) && g.event === step.event?.type) ??
-        data.graph.transitions.find(g => same(g) && g.event === 'always')
-      pending.edges.push(
-        match ?? { source: t.source, target, event: step.event?.type ?? '?', actions: [] },
-      )
-    }
-  })
-  for (const name of data.emits)
-    m.on(name, e => {
-      const payload = isPlainObject(e) ? Object.entries(e).filter(([k]) => k !== 'type') : []
-      pending?.emitted.push(`${name}(${payload.map(([k, v]) => `${k}: ${fmt(v)}`).join(', ')})`)
-    })
+  m.inspect(e => recordStep(e as Microstep))
+  for (const name of data.emits) m.on(name, e => pending?.emitted.push(emitText(name, e)))
   last = []
 }
 
@@ -165,6 +171,31 @@ const argsOf = (ev: string, args?: unknown[]): unknown[] => {
   return isFunction(a) ? a(ctx) : (a ?? [])
 }
 
+/** Calls the event with its warnings off. Returns the message of an error that it throws. */
+function invoke(spec: EventSpec<Machine>, ev: string, a: unknown[]): string | undefined {
+  const warn = console.warn
+  console.warn = () => {} // Switchyard warns on each event that no transition handles; the log says so.
+  try {
+    if (spec.call) spec.call(ctx, ...a)
+    else (m[ev] as (...x: unknown[]) => void)(...a)
+    return undefined
+  } catch (e) {
+    return (e as Error).message
+  } finally {
+    console.warn = warn
+  }
+}
+
+/** The actions that ran: exits, the transitions' own actions, then entries. */
+function ranActions(edges: GraphTransition[], was: Set<string>, now: Set<string>): string[] {
+  const actions: string[] = []
+  for (const p of was) if (!now.has(p)) actions.push(...(byId.get(p)?.exit ?? []))
+  // The method of a transition is not a named action; only an action with a line is.
+  for (const t of edges) actions.push(...t.actions.filter(x => x !== t.event && x in data.actions))
+  for (const p of now) if (!was.has(p)) actions.push(...(byId.get(p)?.entry ?? []))
+  return actions
+}
+
 /** Sends one event, records what it did, and draws everything again. */
 function send(ev: string, args?: unknown[], origin = 'console'): void {
   const spec = specs[ev]
@@ -172,7 +203,7 @@ function send(ev: string, args?: unknown[], origin = 'console'): void {
   const a = argsOf(ev, args)
   const before = view()
   const was = activePaths()
-  pending = {
+  const entry: Entry = {
     label: `${ev}(${a.map(fmt).join(', ')})`,
     origin,
     edges: [],
@@ -180,59 +211,53 @@ function send(ev: string, args?: unknown[], origin = 'console'): void {
     actions: [],
     emitted: [],
   }
-  const warn = console.warn
-  console.warn = () => {} // Switchyard warns on each event that no transition handles; the log says so.
-  try {
-    if (spec.call) spec.call(ctx, ...a)
-    else (m[ev] as (...x: unknown[]) => void)(...a)
-  } catch (e) {
-    pending.error = (e as Error).message
-  } finally {
-    console.warn = warn
-  }
+  pending = entry
+  const error = invoke(spec, ev, a)
+  if (error !== undefined) entry.error = error
   const now = activePaths()
   const after = view()
   for (const k of Object.keys(after))
-    if (before[k] !== after[k]) pending.changes.push([k, before[k], after[k]])
-  // The actions that ran: exits, the transitions' own actions, then entries.
-  for (const p of was) if (!now.has(p)) pending.actions.push(...(byId.get(p)?.exit ?? []))
-  // The method of a transition is not a named action; only an action with a line is.
-  for (const t of pending.edges)
-    pending.actions.push(...t.actions.filter(x => x !== t.event && x in data.actions))
-  for (const p of now) if (!was.has(p)) pending.actions.push(...(byId.get(p)?.entry ?? []))
-  last = pending.edges
-  log.unshift(pending)
-  const entry = pending
+    if (before[k] !== after[k]) entry.changes.push([k, before[k], after[k]])
+  entry.actions.push(...ranActions(entry.edges, was, now))
+  last = entry.edges
+  log.unshift(entry)
   pending = undefined
   render(after, true)
   flashActions(entry)
 }
 
 // ------------------------------------------------------------------ the rendered UI
+/** True when one of the state paths of the list (split by space or `|`) is on. */
+const anyOn = (list: string, on: Set<string>) =>
+  list
+    .split(/[\s|]+/)
+    .filter(Boolean)
+    .some(p => on.has(p))
+
+/** Fills the input controls of the page with the values of the inputs. */
+function drawInputValues(): void {
+  for (const el of qa<HTMLInputElement | HTMLSelectElement>('[data-input]', document)) {
+    const v = input[el.dataset.input!]
+    if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = !!v
+    else el.value = String(v)
+  }
+}
+
 /** Shows, hides and fills the ui.html elements from the machine's state. */
 function drawUi(on: Set<string>): void {
   // For a browser test: the state of the machine on the UI, as `exposeMachine` of
   // @switchyard-ts/test puts it on an app. A test reads it with `toBeInState`.
   root.setAttribute('data-machine', data.name)
   root.setAttribute('data-state', m.snapshot().configuration.join(' '))
-  const any = (list: string) =>
-    list
-      .split(/[\s|]+/)
-      .filter(Boolean)
-      .some(p => on.has(p))
   for (const el of qa('[data-when], [data-when-not]', root)) {
-    const when = el.dataset.when ? any(el.dataset.when) : true
-    const not = el.dataset.whenNot ? !any(el.dataset.whenNot) : true
+    const when = el.dataset.when ? anyOn(el.dataset.when, on) : true
+    const not = el.dataset.whenNot ? !anyOn(el.dataset.whenNot, on) : true
     el.hidden = !(when && not)
   }
   for (const el of qa('[data-text]', root))
     el.textContent = d.watch?.[el.dataset.text!]?.(m, input) ?? ''
   for (const el of qa('[data-send]', root)) el.classList.toggle('sd-cannot', !can(el.dataset.send!))
-  for (const el of qa<HTMLInputElement | HTMLSelectElement>('[data-input]', document)) {
-    const v = input[el.dataset.input!]
-    if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = !!v
-    else el.value = String(v)
-  }
+  drawInputValues()
   d.draw?.(ctx)
 }
 
@@ -366,6 +391,55 @@ function preview(events: string[], buttons: string[] = [], states: string[] = []
 
 // ------------------------------------------------------------------ the note on a state
 let noted: string | undefined
+
+/** The list of the transitions from a state, with the reason of each. */
+function transitionsHtml(out: GraphTransition[]): string {
+  if (!out.length) return ''
+  const items = out
+    .map(
+      t =>
+        `<li><code>${esc(t.event)}</code>${t.guard ? ` <code>[${esc(t.guard)}]</code>` : ''} → <code>${esc(t.target ?? '(stays)')}</code><br><span class="reason">${esc(data.reasons[`${t.event}@${t.source}`] ?? '')}</span></li>`,
+    )
+    .join('')
+  return `<p class="note-label">Transitions from here, and why</p><ul>${items}</ul>`
+}
+
+/** The hints of a note: the requirements and the code paths. */
+function noteHints(n: Note): string {
+  const reqs = n.reqs?.length
+    ? `<p class="hint">Requirements: ${n.reqs.map(esc).join(', ')}</p>`
+    : ''
+  const paths = n.paths?.length
+    ? `<p class="hint">Code: ${n.paths.map(p => `<code>${esc(p)}</code>`).join(', ')}</p>`
+    : ''
+  return `${reqs}\n    ${paths}`
+}
+
+/** The line about the parts of the rendered UI that show in a state. */
+function shownByHtml(count: number): string {
+  if (!count) return ''
+  const words = count > 1 ? 's show' : ' shows'
+  return `<p class="note-label">In the rendered UI</p><p class="hint">${count} part${words} in this state, outlined above while this note is open.</p>`
+}
+
+/** The panel of the note of a state. */
+function noteHtml(path: string, n: Note, out: GraphTransition[], shownBy: number): string {
+  const isOn = activePaths().has(path)
+  const body = (n.body ?? '')
+    .split('\n\n')
+    .map(p => `<p>${esc(p)}</p>`)
+    .join('')
+  return `
+    <button type="button" class="note-close" data-close-note aria-label="Close the note">×</button>
+    <p class="note-path">${esc(path || data.name)}${isOn ? ' <span class="pill">on now</span>' : ''}</p>
+    <h3>${esc(n.title ?? path)}</h3>
+    <p class="note-summary">${esc(n.summary ?? '')}</p>
+    ${body}
+    ${noteHints(n)}
+    ${transitionsHtml(out)}
+    ${shownByHtml(shownBy)}`
+}
+
 function showNote(path: string): void {
   noted = path
   const n = data.notes[noteKey(path)]
@@ -377,29 +451,7 @@ function showNote(path: string): void {
   const shownBy = qa('[data-when]', root).filter(el =>
     el.dataset.when!.split(/[\s|]+/).includes(path),
   )
-  const isOn = activePaths().has(path)
-  q('#note').innerHTML = `
-    <button type="button" class="note-close" data-close-note aria-label="Close the note">×</button>
-    <p class="note-path">${esc(path || data.name)}${isOn ? ' <span class="pill">on now</span>' : ''}</p>
-    <h3>${esc(n.title ?? path)}</h3>
-    <p class="note-summary">${esc(n.summary ?? '')}</p>
-    ${(n.body ?? '')
-      .split('\n\n')
-      .map(p => `<p>${esc(p)}</p>`)
-      .join('')}
-    ${n.reqs?.length ? `<p class="hint">Requirements: ${n.reqs.map(esc).join(', ')}</p>` : ''}
-    ${n.paths?.length ? `<p class="hint">Code: ${n.paths.map(p => `<code>${esc(p)}</code>`).join(', ')}</p>` : ''}
-    ${
-      out.length
-        ? `<p class="note-label">Transitions from here, and why</p><ul>${out
-            .map(
-              t =>
-                `<li><code>${esc(t.event)}</code>${t.guard ? ` <code>[${esc(t.guard)}]</code>` : ''} → <code>${esc(t.target ?? '(stays)')}</code><br><span class="reason">${esc(data.reasons[`${t.event}@${t.source}`] ?? '')}</span></li>`,
-            )
-            .join('')}</ul>`
-        : ''
-    }
-    ${shownBy.length ? `<p class="note-label">In the rendered UI</p><p class="hint">${shownBy.length} part${shownBy.length > 1 ? 's show' : ' shows'} in this state, outlined above while this note is open.</p>` : ''}`
+  q('#note').innerHTML = noteHtml(path, n, out, shownBy.length)
   for (const el of shownBy) el.classList.add('sd-linked')
 }
 
@@ -419,29 +471,35 @@ for (const g of qa<SVGGElement>('.sy-transition', svg)) {
 }
 
 // ------------------------------------------------------------------ the XML and the text views
+/** The data attribute of an SCXML line: its state, or its transition (`source|event|target`). */
+function xmlAttrs(line: string, stack: string[]): string {
+  let attrs = ''
+  const open = line.match(/<(state|parallel|final|history) id="([^"]*)"/)
+  if (open) {
+    const id = open[2] === 'root' ? '' : open[2]
+    attrs = ` data-xml-state="${esc(id)}"`
+    if (!/\/>\s*$/.test(line)) stack.push(id)
+  } else if (/<\/(state|parallel|final)>/.test(line)) stack.pop()
+  if (!/<transition[\s>]/.test(line)) return attrs
+  const event = line.match(/ event="([^"]*)"/)?.[1] ?? 'always'
+  const target = line.match(/ target="([^"]*)"/)?.[1]
+  const source = stack[stack.length - 1] ?? ''
+  return ` data-xml-edge="${esc(`${source}|${event}|${target === 'root' ? '' : (target ?? source)}`)}"`
+}
+
+/** One SCXML line as HTML, with its comments, tags and attributes coloured. */
+function xmlLineHtml(line: string, attrs: string): string {
+  const body = esc(line)
+    .replace(/(&lt;!--.*?--&gt;)/g, '<span class="c">$1</span>')
+    .replace(/(&lt;\/?[\w:?]+)/g, '<span class="t">$1</span>')
+    .replace(/([\w:]+)=(&quot;.*?&quot;)/g, '<span class="a">$1</span>=$2')
+  return `<span class="ln"${attrs}>${body || ' '}</span>`
+}
+
 /** Draws the SCXML as numbered lines, each state and transition line keyed to the chart. */
 function drawXml(): void {
   const stack: string[] = []
-  const html = data.scxml.split('\n').map(line => {
-    let attrs = ''
-    const open = line.match(/<(state|parallel|final|history) id="([^"]*)"/)
-    if (open) {
-      const id = open[2] === 'root' ? '' : open[2]
-      attrs = ` data-xml-state="${esc(id)}"`
-      if (!/\/>\s*$/.test(line)) stack.push(id)
-    } else if (/<\/(state|parallel|final)>/.test(line)) stack.pop()
-    if (/<transition[\s>]/.test(line)) {
-      const event = line.match(/ event="([^"]*)"/)?.[1] ?? 'always'
-      const target = line.match(/ target="([^"]*)"/)?.[1]
-      const source = stack[stack.length - 1] ?? ''
-      attrs = ` data-xml-edge="${esc(`${source}|${event}|${target === 'root' ? '' : (target ?? source)}`)}"`
-    }
-    const body = esc(line)
-      .replace(/(&lt;!--.*?--&gt;)/g, '<span class="c">$1</span>')
-      .replace(/(&lt;\/?[\w:?]+)/g, '<span class="t">$1</span>')
-      .replace(/([\w:]+)=(&quot;.*?&quot;)/g, '<span class="a">$1</span>=$2')
-    return `<span class="ln"${attrs}>${body || ' '}</span>`
-  })
+  const html = data.scxml.split('\n').map(line => xmlLineHtml(line, xmlAttrs(line, stack)))
   q('#xml').innerHTML = html.join('')
 }
 const plain = (el: HTMLElement, text: string) =>

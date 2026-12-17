@@ -43,19 +43,19 @@ function fail(key: string, why: string): never {
   throw new DesignError(`${CONFIG}: livery.${key} ${why}`)
 }
 
-/** Checks that the keys of the livery that are in `keys` match `re`. */
-function checkPattern(
-  l: Livery,
-  keys: readonly ('accent' | 'accentDark' | 'fontSans' | 'fontMono')[],
+/** The values of the keys that are in `keys`, when each one matches `re`. */
+function checked<K extends 'accent' | 'accentDark' | 'fontSans' | 'fontMono'>(
+  keys: readonly K[],
   value: (key: string) => string | undefined,
-  re: RegExp,
-  message: string,
-): void {
+  [re, message]: [RegExp, string],
+): Pick<Livery, K> {
+  const out = {} as Pick<Livery, K>
   for (const key of keys) {
     const v = value(key)
     if (v !== undefined && !re.test(v)) fail(key, message)
-    l[key] = v
+    out[key] = v as Pick<Livery, K>[K]
   }
+  return out
 }
 
 /** Checks the livery of the config, or throws a {@link DesignError} that names the bad key. */
@@ -67,8 +67,11 @@ function check(root: string, raw: Record<string, unknown>): Livery {
     return v
   }
   const l: Livery = { root }
-  checkPattern(l, ['accent', 'accentDark'], value, HEX, 'must be a colour such as #e11d48')
-  checkPattern(l, ['fontSans', 'fontMono'], value, FONT, 'must be a list of font names')
+  Object.assign(
+    l,
+    checked(['accent', 'accentDark'], value, [HEX, 'must be a colour such as #e11d48']),
+    checked(['fontSans', 'fontMono'], value, [FONT, 'must be a list of font names']),
+  )
   const logo = value('logo')
   if (logo !== undefined) {
     const clean = normalize(logo)

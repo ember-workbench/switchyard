@@ -176,17 +176,22 @@ function readValue(sc: Scan, name: string, member: TS.ClassElement): void {
   sc.values.get(name)!.set(first.text, [jsdoc(ts, member), childrenOf(sc, call.arguments[1])])
 }
 
-/** The event name of `@transition({ event: 'name' })`. */
+/** The event names of `@transition({ event: 'name' })`. */
 function transitionEvents(sc: Scan, arg: TS.Expression): string[] {
   const { ts, src } = sc
   if (!ts.isObjectLiteralExpression(arg)) return []
-  return arg.properties.flatMap(p =>
-    ts.isPropertyAssignment(p) &&
-    p.name.getText(src) === 'event' &&
-    ts.isStringLiteral(p.initializer)
-      ? [p.initializer.text]
-      : [],
-  )
+  const events: string[] = []
+  for (const p of arg.properties) {
+    if (!ts.isPropertyAssignment(p) || p.name.getText(src) !== 'event') continue
+    if (ts.isStringLiteral(p.initializer)) events.push(p.initializer.text)
+  }
+  return events
+}
+
+/** The JSDoc of a `@transition` method is the reason of the events that the decorator names. */
+function readTransition(sc: Scan, arg: TS.Expression, member: TS.ClassElement): void {
+  const doc = jsdoc(sc.ts, member)
+  if (doc) for (const event of transitionEvents(sc, arg)) sc.docs.events[event] = doc
 }
 
 function readDecorator(sc: Scan, dec: TS.Decorator, member: TS.ClassElement): void {
@@ -199,9 +204,7 @@ function readDecorator(sc: Scan, dec: TS.Decorator, member: TS.ClassElement): vo
   if (fn === 'region' && member.name && arg)
     sc.regions.set(member.name.getText(src), arg.getText(src))
   if (fn === 'always' && member.name) docs.always.add(member.name.getText(src))
-  if (fn !== 'transition' || !arg) return
-  const doc = jsdoc(ts, member)
-  if (doc) for (const event of transitionEvents(sc, arg)) docs.events[event] = doc
+  if (fn === 'transition' && arg) readTransition(sc, arg, member)
 }
 
 /** The docs of one member of the machine class. */
@@ -437,13 +440,17 @@ async function readModel(dir: string, d: DesignOf): Promise<Model> {
 
 const firstSentence = (t: string) => t.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? t
 
+/** The summary and the body of a note: the design text first, then the JSDoc. */
+function noteText(extra: Partial<Note>, doc: string | undefined) {
+  const summary = extra.summary ?? (doc && firstSentence(doc))
+  return { summary, body: extra.body ?? doc ?? summary }
+}
+
 /** The note of one state, or undefined when the design gives it no text. */
 function noteOf(m: Model, s: GraphState, key: string): Note | undefined {
-  const doc = s.id ? m.docs.states[s.id] : m.docs.root
   const extra = m.d.notes?.[key] ?? {}
+  const { summary, body } = noteText(extra, s.id ? m.docs.states[s.id] : m.docs.root)
   const title = extra.title ?? (s.id ? s.key : m.d.title)
-  const summary = extra.summary ?? (doc && firstSentence(doc))
-  const body = extra.body ?? doc ?? summary
   return summary && body ? { ...extra, title, summary, body } : undefined
 }
 
@@ -489,10 +496,8 @@ function buildReasons(m: Model): Record<string, string> {
 /** Checks one entry of `events`, and adds the machine events that it covers to `covered`. */
 function checkEventSpec(
   m: Model,
-  name: string,
-  spec: SpecOf,
-  machineEvents: Set<string>,
-  covered: Set<string>,
+  [name, spec]: [string, SpecOf],
+  { machineEvents, covered }: { machineEvents: Set<string>; covered: Set<string> },
 ): void {
   if (machineEvents.has(name)) covered.add(name)
   else if (!spec.via && !spec.call)
@@ -512,8 +517,7 @@ function checkEventSpec(
 function checkEvents(m: Model): void {
   const machineEvents = new Set(describeInterface(m.cls).events.map(e => e.name))
   const covered = new Set<string>()
-  for (const [name, spec] of Object.entries(m.specs))
-    checkEventSpec(m, name, spec, machineEvents, covered)
+  for (const entry of Object.entries(m.specs)) checkEventSpec(m, entry, { machineEvents, covered })
   for (const e of machineEvents)
     if (!covered.has(e)) m.problems.push(`event ${e} is in no events group (and no via names it)`)
 }
@@ -778,9 +782,7 @@ function activePaths(machine: Running): Set<string> {
 /** The failure of one `expect` pair of a step, or undefined when the machine is in the state. */
 function expectFailure(
   m: Model,
-  at: string,
-  step: Tour['steps'][number],
-  on: Set<string>,
+  { at, step, on }: { at: string; step: Tour['steps'][number]; on: Set<string> },
   [region, value]: [string, string],
 ): string | undefined {
   const path = region ? `${region}.${value}` : value
@@ -814,7 +816,7 @@ function sendStep(s: Session, step: Tour['steps'][number], at: string): string |
 function checkStep(m: Model, s: Session, step: Tour['steps'][number], at: string): string[] {
   const on = activePaths(s.machine)
   const failures = Object.entries(step.expect ?? {}).map(pair =>
-    expectFailure(m, at, step, on, pair),
+    expectFailure(m, { at, step, on }, pair),
   )
   for (const e of step.emits ?? [])
     if (!s.emitted.includes(e))
@@ -862,6 +864,48 @@ function runTours(m: Model): TourResult[] {
   return results
 }
 
+/** What the checks of a design built. */
+interface Parts {
+  notes: Record<string, Note>
+  reasons: Record<string, string>
+  xml: string
+  targets: DesignTarget[]
+  tours: TourResult[]
+  leaves: string[]
+}
+
+function assemble(m: Model, parts: Parts, svg: string): Analysis {
+  const { d } = m
+  return {
+    title: d.title,
+    summary: d.summary,
+    name: m.graph.name,
+    links: d.links ?? [],
+    status: d.status ?? 'Draft',
+    owner: d.owner ?? '',
+    changelog: d.changelog ?? [],
+    graph: m.graph,
+    svg,
+    scxml: parts.xml,
+    targets: parts.targets,
+    notes: parts.notes,
+    reasons: parts.reasons,
+    eventDocs: m.docs.events,
+    actions: d.actions,
+    emits: [...m.docs.emits],
+    tours: parts.tours,
+    checks: (d.tours ?? []).reduce(
+      (n, t) => n + t.steps.filter(s => s.expect || s.emits).length,
+      0,
+    ),
+    screens: d.screens ?? {},
+    leaves: parts.leaves,
+    machineClass: m.cls,
+    source: d as Design<unknown>,
+    problems: m.problems,
+  }
+}
+
 /**
  * Type-checks and reads the design in `dir`. Problems with the design are in `problems`; a
  * missing file or a type error throws a {@link DesignError}.
@@ -888,32 +932,6 @@ export async function analyzeDesign(
   const tours = runTours(m)
   if (!(d.tours ?? []).some(t => t.steps.some(s => s.expect)))
     m.problems.push('no tour has an expect step: write at least one tour that checks the machine')
-  return {
-    title: d.title,
-    summary: d.summary,
-    name: m.graph.name,
-    links: d.links ?? [],
-    status: d.status ?? 'Draft',
-    owner: d.owner ?? '',
-    changelog: d.changelog ?? [],
-    graph: m.graph,
-    svg: await toSvg(m.graph, { direction: 'RIGHT' }),
-    scxml: xml,
-    targets,
-    notes,
-    reasons,
-    eventDocs: m.docs.events,
-    actions: d.actions,
-    emits: [...m.docs.emits],
-    tours,
-    checks: (d.tours ?? []).reduce(
-      (n, t) => n + t.steps.filter(s => s.expect || s.emits).length,
-      0,
-    ),
-    screens: d.screens ?? {},
-    leaves,
-    machineClass: m.cls,
-    source: d as Design<unknown>,
-    problems: m.problems,
-  }
+  const parts = { notes, reasons, xml, targets, tours, leaves }
+  return assemble(m, parts, await toSvg(m.graph, { direction: 'RIGHT' }))
 }
