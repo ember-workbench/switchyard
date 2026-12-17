@@ -1,5 +1,11 @@
 # @switchyard-ts/interop
 
+## 0.9.0
+
+### Patch Changes
+
+- @switchyard-ts/core@0.9.0
+
 ## 0.8.1
 
 ### Patch Changes
