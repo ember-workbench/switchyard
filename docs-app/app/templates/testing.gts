@@ -51,4 +51,37 @@ console.log(String(cov.report())) // states 4/5, transitions 5/7, and which</cod
 &rbrace;))
   test(t.name, () =&gt; t.run(renderFetcher()))</code></pre>
   <p><code>shortestPaths</code> and <code>simplePaths</code> give you the paths themselves, for any runner.</p>
+  <h2>Guard branches</h2>
+  <p>
+    The coverage report also counts guard branches. A guard has two branches: allowed and blocked.
+    A test must take each one. The report names each branch that no test took.
+  </p>
+  <h2>End-to-end tests against the design</h2>
+  <p>
+    The design page of a machine is the reference for its end-to-end tests. Each leaf state has a
+    screen. In the app, <code>exposeMachine</code> puts the state on the element and records a
+    trace for the coverage.
+  </p>
+  <pre><code class="language-typescript">import &lbrace; exposeMachine &rbrace; from '@switchyard-ts/test'
+
+exposeMachine(order, &lbrace; name: 'payment', element: card &rbrace;)
+// &lt;div data-machine="payment" data-state="payment.unpaid fulfilment.pending"&gt;</code></pre>
+  <p>
+    Give <code>modelTests</code> the screens and a <code>matchScreen</code> function. After each
+    step, it compares the screen of each leaf state with its design. A state with no screen fails.
+  </p>
+  <pre><code class="language-typescript">import design from '../docs/machines/order/design'
+
+for (const t of modelTests(&lbrace;
+  machine: () =&gt; new OrderMachine(),
+  events, states,
+  screens: design.screens,
+  matchScreen: (h, ref) =&gt; expect(h).toMatchDesign(ref),
+&rbrace;))
+  test(t.name, () =&gt; t.run(orderPage.card))</code></pre>
+  <p>
+    <code>toMatchDesign</code> comes from <code>@harnessed-ts/playwright/design</code>. Run Playwright
+    with the <code>json</code> reporter. Then <code>switchyard design build --run</code> shows the
+    result of each state on the design page. See <a href="#/design">Design</a>.
+  </p>
 </template>

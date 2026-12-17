@@ -35,6 +35,14 @@ export {
   type TourResult,
 } from './design/analyze.js'
 export { artifactCopy, buildDesign } from './design/page.js'
+export { toGherkin } from './design/gherkin.js'
+export {
+  readRun,
+  screenResults,
+  type Match,
+  type RunSummary,
+  type ScreenResult,
+} from './design/run.js'
 
 /** Options for {@link loadMachines} and {@link render}. */
 export type LoadOptions = Pick<ImportOptions, 'legacy' | 'watch'>
@@ -160,7 +168,9 @@ Commands:
                         (--date YYYY-MM-DD for the first changelog row; the default is today)
   design check <dir>    Type-check a design, check its words and run its tours
   design build <dir>    Write <dir>/machine.html, one page that runs the machine
-                        (--out <file>, --artifact <file> for the claude.ai copy)
+                        (--out <file>, --artifact <file> for the claude.ai copy,
+                        --run <report.json> for the results of a Playwright run)
+  design gherkin <dir>  Write each tour as a Gherkin scenario (--subject 'name', --out <file>)
   add <parts...>        Copy the source of a part into your Ember app (see add --help)
   list                  Show the parts that add can copy
   --version             Show the version
@@ -188,6 +198,8 @@ export async function run(argv: string[], out: { write(s: string): void }): Prom
         date: { type: 'string' },
         out: { type: 'string' },
         artifact: { type: 'string' },
+        run: { type: 'string' },
+        subject: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     })

@@ -1,6 +1,6 @@
 // Reads a machine design and gives what the page needs: the chart, the SCXML, the other targets,
 // the notes, the reasons, the actions and the problems. It also runs each tour as a check.
-import { isFunction } from '@sindresorhus/is'
+import { isFunction, isString } from '@sindresorhus/is'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type TS from 'typescript'
@@ -16,7 +16,7 @@ import {
 } from '@switchyard-ts/graph'
 import { fromScxml, toDrizzle, toPrisma, toRowCodec, toXState } from '@switchyard-ts/interop'
 import { importModule } from '../bundle.js'
-import { noteKey, type Ctx, type Design, type Note, type Tour } from '../design.js'
+import { noteKey, type Ctx, type Design, type Note, type Screen, type Tour } from '../design.js'
 import { contractModule, contractTypes } from './paths.js'
 
 /** The files of a design. */
@@ -66,6 +66,14 @@ export interface Analysis {
   tours: TourResult[]
   /** The number of tour steps that check something. */
   checks: number
+  /** The screens of `design.ts`, by state path. Empty when the design has none. */
+  screens: Record<string, Screen>
+  /** The leaf states, in document order. */
+  leaves: string[]
+  /** The machine class, for the coverage of a test run. */
+  machineClass: MachineClass
+  /** The default export of `design.ts`, for the Gherkin export. */
+  source: Design<unknown>
   /** Empty when the design is correct. */
   problems: string[]
 }
@@ -485,6 +493,33 @@ export async function analyzeDesign(
   if (d.status && !['Draft', 'In review', 'Approved'].includes(d.status))
     problems.push(`status "${d.status}" must be Draft, In review or Approved`)
 
+  // ---------------------------------------------------------------- screens
+  const leaves = all.filter(s => s.id && !s.children.length && s.type !== 'history').map(s => s.id)
+  if (d.screens) {
+    for (const leaf of leaves)
+      if (!d.screens[leaf])
+        problems.push(
+          `screens: state "${leaf}" has no screen: give a design ref, or { ui: false, why }`,
+        )
+    for (const [state, screen] of Object.entries(d.screens)) {
+      if (!ids.has(state)) problems.push(`screens[${JSON.stringify(state)}] names no state`)
+      if (!isString(screen)) {
+        if (!screen.why?.trim())
+          problems.push(`screens[${JSON.stringify(state)}]: ui: false needs a reason in why`)
+        continue
+      }
+      if (!/^https:\/\//i.test(screen) && (!isSafeLink(screen) || screen.startsWith('/'))) {
+        problems.push(
+          `screens[${JSON.stringify(state)}]: ${JSON.stringify(screen)} must be a relative path or an https URL`,
+        )
+        continue
+      }
+      const file = screen.replace(/[#?].*$/, '')
+      if (!/^https:/i.test(screen) && !existsSync(join(dir, file)))
+        problems.push(`screens[${JSON.stringify(state)}]: ${file} is not a file`)
+    }
+  }
+
   // ---------------------------------------------------------------- SCXML, from the graph
   let xml = ''
   try {
@@ -648,6 +683,10 @@ export async function analyzeDesign(
       (n, t) => n + t.steps.filter(s => s.expect || s.emits).length,
       0,
     ),
+    screens: d.screens ?? {},
+    leaves,
+    machineClass: cls,
+    source: d as Design<unknown>,
     problems,
   }
 }

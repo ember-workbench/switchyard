@@ -10,7 +10,14 @@ export default defineDesign<OrderMachine>({
     'An order with a card payment and a warehouse. The order, the payment and the fulfilment change independently. The server keeps one row for each order, with one column for each region.',
   status: 'Draft',
   owner: 'Switchyard',
-  changelog: [{ date: '2026-12-01', author: 'Switchyard', change: 'First draft.' }],
+  changelog: [
+    { date: '2026-12-01', author: 'Switchyard', change: 'First draft.' },
+    {
+      date: '2026-12-17',
+      author: 'Switchyard',
+      change: 'A screen for each state, for the design check of the end-to-end tests.',
+    },
+  ],
   machine: OrderMachine,
   links: [],
   inputs: {
@@ -98,6 +105,35 @@ export default defineDesign<OrderMachine>({
       // A returned parcel was delivered first, so each step is done.
       el.dataset.mark = machine.fulfilment.isReturned || i < at ? 'done' : i === at ? 'now' : ''
     }
+  },
+  // The design of each state: screens/order.html opens the UI in the configuration of the hash.
+  // A Playwright test drives the app into each state and compares its screen with this design.
+  screens: {
+    'order.open': 'screens/order.html#order=open',
+    'order.placed': 'screens/order.html#order=placed&payment=authorized',
+    'order.cancelled': 'screens/order.html#order=cancelled&payment=voided&fulfilment=cancelled',
+    'order.completed': 'screens/order.html#order=completed&payment=captured&fulfilment=delivered',
+    'payment.unpaid': 'screens/order.html#order=open&payment=unpaid',
+    'payment.authorizing': 'screens/order.html#order=placed&payment=authorizing',
+    'payment.declined': 'screens/order.html#order=placed&payment=declined',
+    'payment.authorized': 'screens/order.html#order=placed&payment=authorized&fulfilment=pending',
+    'payment.captured': 'screens/order.html#order=placed&payment=captured&fulfilment=shipped',
+    'payment.refund.requested':
+      'screens/order.html#order=completed&payment=refund.requested&fulfilment=delivered',
+    'payment.refund.refunded':
+      'screens/order.html#order=completed&payment=refund.refunded&fulfilment=returned',
+    'payment.refund.failed':
+      'screens/order.html#order=completed&payment=refund.failed&fulfilment=delivered',
+    'payment.voided': 'screens/order.html#order=cancelled&payment=voided&fulfilment=cancelled',
+    'fulfilment.pending': 'screens/order.html#order=placed&payment=authorized&fulfilment=pending',
+    'fulfilment.picking': 'screens/order.html#order=placed&payment=authorized&fulfilment=picking',
+    'fulfilment.shipped': 'screens/order.html#order=placed&payment=captured&fulfilment=shipped',
+    'fulfilment.delivered':
+      'screens/order.html#order=completed&payment=captured&fulfilment=delivered',
+    'fulfilment.returned':
+      'screens/order.html#order=completed&payment=refund.refunded&fulfilment=returned',
+    'fulfilment.cancelled':
+      'screens/order.html#order=cancelled&payment=voided&fulfilment=cancelled',
   },
   tours: [
     {

@@ -84,6 +84,9 @@ export interface Tour {
   steps: TourStep[]
 }
 
+/** The design of one state: a ref to a design page, or no screen and the reason. */
+export type Screen = string | { ui: false; why: string }
+
 /** A machine design: the default export of `design.ts`. */
 export interface Design<M = unknown> {
   /** The page title, for example "Checkout machine". */
@@ -122,6 +125,13 @@ export interface Design<M = unknown> {
   /** Keys pressed in the rendered UI → events (`Escape: 'pressEscape'`). */
   keys?: Record<string, string>
   tours?: Tour[]
+  /**
+   * The design of each leaf state, by state path: a ref to a page that shows the state
+   * (`'ui/checkout.html#pay=declined'`), or `{ ui: false, why }` for a state with no screen of its
+   * own. When a design has screens, each leaf state needs one. A test compares the screen of the
+   * app with it, and `design build --run` shows the result on the page.
+   */
+  screens?: Record<string, Screen>
   /** A page script for UI that bindings cannot express (a drag, a text selection). Runs once. */
   setup?: (ctx: Ctx<M>) => void
   /** Runs after each draw, to update UI that bindings cannot express. */

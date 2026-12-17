@@ -57,6 +57,6 @@ describe('the shipped text', () => {
       .join('\n')
     const commands = [...text.matchAll(/switchyard design (\w+)/g)].map(m => m[1])
     expect(commands.length).toBeGreaterThan(3)
-    expect(new Set(commands)).toEqual(new Set(['new', 'check', 'build']))
+    expect(new Set(commands)).toEqual(new Set(['new', 'check', 'build', 'gherkin']))
   })
 })

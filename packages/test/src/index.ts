@@ -119,11 +119,16 @@ export function simplePaths<M extends Machine<unknown>>(
   return out
 }
 
-/** The states and transitions reached so far, and the ones that were not. */
+/** The states, transitions and guard branches reached so far, and the ones that were not. */
 export interface CoverageReport {
   states: { covered: number; total: number; missing: string[] }
   transitions: { covered: number; total: number; missing: string[] }
-  /** The counts, then one line per state not reached and transition not taken. */
+  /**
+   * Two branches for each guarded transition: `(allowed)`, when the event took it, and
+   * `(blocked)`, when the event came in its source state and the guard stopped it.
+   */
+  guards: { covered: number; total: number; missing: string[] }
+  /** The counts, then one line per state not reached, transition not taken and guard branch not run. */
   toString(): string
 }
 
@@ -138,7 +143,106 @@ function graphEvent(type: string): string {
   return type
 }
 
-/** Which of a machine class's states and transitions the tracked machines reached. */
+/**
+ * What one machine did, as plain JSON: a browser test writes it, and {@link coverage} reads it.
+ * `states` are the active leaf paths after each change. Each event has the leaves that were
+ * active when it came, and the transitions that it took.
+ */
+export interface MachineTrace {
+  /** The machine class name. */
+  machine: string
+  /** The name that the app gave it, from {@link exposeMachine}. */
+  name?: string
+  states: string[][]
+  events: { event: string; from: string[]; taken: { source: string; target: string }[] }[]
+}
+
+/** Records what `machine` does from now on into a {@link MachineTrace}. `stop` ends the record. */
+export function recordTrace(
+  machine: Machine<unknown>,
+  name?: string,
+): {
+  /** The record. It grows while the machine runs. */
+  trace: MachineTrace
+  /** Ends the record. */
+  stop: () => void
+} {
+  const trace: MachineTrace = {
+    machine: machine.constructor.name,
+    ...(name === undefined ? {} : { name }),
+    states: [],
+    events: [],
+  }
+  let current = machine.snapshot().configuration
+  trace.states.push(current)
+  const offInspect = machine.inspect(e => {
+    if (e.type === '@xstate.event') {
+      trace.events.push({ event: graphEvent(e.event.type), from: current, taken: [] })
+    } else if (e.type === '@xstate.microstep') {
+      const event = graphEvent(e.event.type)
+      let last = trace.events.at(-1)
+      // A delayed or eventless step has no `@xstate.event` of its own.
+      if (!last || last.event !== event) {
+        last = { event, from: current, taken: [] }
+        trace.events.push(last)
+      }
+      for (const t of e.transitions)
+        last.taken.push({ source: t.source, target: t.targets[0] ?? t.source })
+    }
+  })
+  const offSubscribe = machine.subscribe(() => {
+    current = machine.snapshot().configuration
+    trace.states.push(current)
+  })
+  return {
+    trace,
+    stop() {
+      offInspect()
+      offSubscribe()
+    },
+  }
+}
+
+/** The key on `globalThis` where {@link exposeMachine} keeps the traces of a page. */
+export const TRACES = '__switchyardTraces'
+
+/** Options for {@link exposeMachine}. */
+export interface ExposeOptions {
+  /** The name of the machine on the page: `data-machine`. */
+  name: string
+  /** The element that gets `data-machine` and `data-state`, usually the root of its UI. */
+  element?: {
+    /** Sets one attribute, as `Element.setAttribute` does. */
+    setAttribute(name: string, value: string): void
+  }
+}
+
+/**
+ * For test builds: puts `data-machine` and `data-state` (the active leaf paths, with spaces
+ * between them) on `element`, and keeps a {@link MachineTrace} in `globalThis.__switchyardTraces`.
+ * A browser test reads the state from the attributes and the traces for {@link coverage}.
+ * Returns a function that stops both.
+ */
+export function exposeMachine(machine: Machine<unknown>, options: ExposeOptions): () => void {
+  const { trace, stop } = recordTrace(machine, options.name)
+  const store = globalThis as unknown as Record<string, MachineTrace[]>
+  ;(store[TRACES] ??= []).push(trace)
+  const paint = () => {
+    options.element?.setAttribute('data-machine', options.name)
+    options.element?.setAttribute('data-state', machine.snapshot().configuration.join(' '))
+  }
+  paint()
+  const off = machine.subscribe(paint)
+  return () => {
+    off()
+    stop()
+  }
+}
+
+const active = (leaves: string[], state: string) =>
+  leaves.some(l => l === state || l.startsWith(`${state}.`))
+
+/** Which of a machine class's states, transitions and guard branches the tracked machines reached. */
 export function coverage(Class: MachineClass) {
   const graph = toGraph(Class)
   const allStates = states(graph)
@@ -152,38 +256,51 @@ export function coverage(Class: MachineClass) {
     const k = `${t.source}|${t.target ?? t.source}|${t.event}`
     byKey.set(k, [...(byKey.get(k) ?? []), label(t)])
   }
-  const seenStates = new Set<string>()
-  const seenTransitions = new Set<string>()
+  const guarded = graph.transitions.filter(t => t.guard)
+  const traces: MachineTrace[] = []
+  const name = graph.name
 
   return {
     /** Records what `machine` does from now on. Returns a function that stops recording. */
     track(machine: Machine<unknown>): () => void {
-      const record = () => {
-        for (const leaf of machine.snapshot().configuration) {
-          const parts = leaf.split('.')
-          parts.forEach((_, i) => seenStates.add(parts.slice(0, i + 1).join('.')))
-        }
-      }
-      const offInspect = machine.inspect(e => {
-        if (e.type !== '@xstate.microstep') return
-        for (const t of e.transitions) {
-          const target = t.targets[0] ?? t.source
-          const exact = byKey.get(`${t.source}|${target}|${graphEvent(e.event.type)}`)
-          // An eventless step reports the event that led to it, so fall back to `always`.
-          for (const l of exact ?? byKey.get(`${t.source}|${target}|always`) ?? [])
-            seenTransitions.add(l)
-        }
-      })
-      const offSubscribe = machine.subscribe(record)
-      record()
-      return () => {
-        offInspect()
-        offSubscribe()
-      }
+      const { trace, stop } = recordTrace(machine)
+      // The class name of a subclass can differ; the report reads this trace as it grows.
+      traces.push(Object.assign(trace, { machine: name }))
+      return stop
     },
-    /** What the tracked machines have reached so far. */
+    /** Adds a trace that a browser test read from `globalThis.__switchyardTraces`. */
+    add(trace: MachineTrace): void {
+      if (trace.machine === name) traces.push(trace)
+    },
+    /** What the tracked machines and the added traces have reached so far. */
     report(): CoverageReport {
+      const seenStates = new Set<string>()
+      const seenTransitions = new Set<string>()
+      const seenGuards = new Set<string>()
+      for (const trace of traces) {
+        for (const leaves of trace.states)
+          for (const leaf of leaves) {
+            const parts = leaf.split('.')
+            parts.forEach((_, i) => seenStates.add(parts.slice(0, i + 1).join('.')))
+          }
+        for (const e of trace.events) {
+          for (const t of e.taken) {
+            const exact = byKey.get(`${t.source}|${t.target}|${e.event}`)
+            // An eventless step reports the event that led to it, so fall back to `always`.
+            for (const l of exact ?? byKey.get(`${t.source}|${t.target}|always`) ?? [])
+              seenTransitions.add(l)
+          }
+          for (const g of guarded) {
+            if (g.event !== e.event || !active(e.from, g.source)) continue
+            const took = e.taken.some(
+              t => t.source === g.source && t.target === (g.target ?? g.source),
+            )
+            seenGuards.add(`${label(g)} (${took ? 'allowed' : 'blocked'})`)
+          }
+        }
+      }
       const transitions = [...byKey.values()].flat()
+      const branches = guarded.flatMap(g => [`${label(g)} (allowed)`, `${label(g)} (blocked)`])
       const report = {
         states: {
           covered: allStates.filter(s => seenStates.has(s)).length,
@@ -195,14 +312,20 @@ export function coverage(Class: MachineClass) {
           total: transitions.length,
           missing: graph.transitions.map(label).filter(t => !seenTransitions.has(t)),
         },
+        guards: {
+          covered: branches.filter(b => seenGuards.has(b)).length,
+          total: branches.length,
+          missing: branches.filter(b => !seenGuards.has(b)),
+        },
       }
       return {
         ...report,
         toString: () =>
-          `states ${report.states.covered}/${report.states.total}, transitions ${report.transitions.covered}/${report.transitions.total}` +
+          `states ${report.states.covered}/${report.states.total}, transitions ${report.transitions.covered}/${report.transitions.total}, guards ${report.guards.covered}/${report.guards.total}` +
           [
             ...report.states.missing.map(s => `\n  state not reached: ${s}`),
             ...report.transitions.missing.map(t => `\n  transition not taken: ${t}`),
+            ...report.guards.missing.map(g => `\n  guard branch not run: ${g}`),
           ].join(''),
       }
     },

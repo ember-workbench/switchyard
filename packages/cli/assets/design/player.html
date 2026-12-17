@@ -484,6 +484,60 @@
       white-space: nowrap;
     }
 
+    /* ---- screens and tests: the result of the last run, on the chart and in the table */
+    .chart [data-result='pass'] > rect {
+      stroke: var(--sd-ok);
+    }
+    .chart [data-result='fail'] > rect {
+      stroke: var(--sd-danger);
+      stroke-width: 2;
+    }
+    .chart [data-result='missing'] > rect {
+      stroke: var(--sd-amber);
+      stroke-dasharray: 4 3;
+    }
+    .sd-screen .sd-thumb {
+      width: 240px;
+      height: 150px;
+      margin-top: 6px;
+      overflow: hidden;
+      border: 1px solid var(--sd-line);
+      border-radius: var(--sd-r-sm);
+      background: #fff;
+    }
+    .sd-screen iframe {
+      display: block;
+      width: 800px;
+      height: 500px;
+      border: 0;
+      transform: scale(0.3);
+      transform-origin: 0 0;
+      pointer-events: none;
+    }
+    .sd-result {
+      font: 600 12px/1.5 var(--sd-sans);
+      padding: 1px 10px;
+      border-radius: 24px;
+      background: var(--sd-chip);
+      color: var(--sd-muted);
+    }
+    [data-result='pass'] .sd-result {
+      background: var(--sd-ok-bg);
+      color: var(--sd-ok);
+    }
+    [data-result='fail'] .sd-result {
+      color: var(--sd-danger);
+      background: color-mix(in srgb, var(--sd-danger) 12%, transparent);
+    }
+    [data-result='missing'] .sd-result {
+      color: var(--sd-text);
+      background: color-mix(in srgb, var(--sd-amber) 25%, transparent);
+    }
+    .sd-missing {
+      margin: 0 0 12px;
+      color: var(--sd-muted);
+    }
+
     /* ---- walkthroughs */
     .tour {
       display: grid;
@@ -1271,6 +1325,7 @@
       <a href="#try">Try it</a>
       <a href="#machine">Machine</a>
       <a href="#log">Log</a>
+      <a href="#screens">Screens and tests</a>
       <a href="#transitions">Transitions and reasons</a>
       <a href="#changelog">Changelog</a>
     </nav>
@@ -1429,6 +1484,31 @@
           ran.
         </p>
         <ol id="log-list" class="log wide"></ol>
+      </section>
+
+      <section id="screens">
+        <h2>Screens and tests</h2>
+        <p>
+          The design of each state, from <code>screens</code> in the design, and the result of the
+          last test run. A test drives the app into the state, then compares its screen with the
+          design. On the chart, a red border is a screen that does not match, and a dashed border
+          is a state that no test reached.
+        </p>
+        {{RUN}}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>State</th>
+                <th>Design</th>
+                <th>Last run</th>
+              </tr>
+            </thead>
+            <tbody>
+              {{SCREENS}}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section id="transitions">

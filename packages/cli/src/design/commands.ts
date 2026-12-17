@@ -1,8 +1,18 @@
 // `switchyard design new|check|build`.
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { isString } from '@sindresorhus/is'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { analyzeDesign, DESIGN_FILES, DesignError } from './analyze.js'
+import { toGherkin } from './gherkin.js'
 import { artifactCopy, buildDesign } from './page.js'
+import { readRun } from './run.js'
 import { assets } from './paths.js'
 
 /** The flags of the design commands. */
@@ -14,6 +24,10 @@ export interface DesignFlags {
   out?: string
   artifact?: string
   legacy?: boolean
+  /** A Playwright JSON report, for the results on the page. */
+  run?: string
+  /** The name of the harness in the Gherkin steps. */
+  subject?: string
 }
 
 /** Starts a design from the template. */
@@ -64,12 +78,46 @@ export async function design(sub: string, dir: string, flags: DesignFlags): Prom
     const tours = result.tours.length
     return `${dir}: no problems, ${result.checks} checks pass in ${tours} tour${tours === 1 ? '' : 's'}\n`
   }
+  if (sub === 'gherkin') {
+    const analysis = await analyzeDesign(dir, { legacy, typecheck: false })
+    if (analysis.problems.length)
+      throw new DesignError(analysis.problems.map(p => `- ${p}`).join('\n'))
+    const text = toGherkin(analysis, flags.subject ?? analysis.title.toLowerCase())
+    if (!flags.out) return text
+    const out = resolve(flags.out)
+    mkdirSync(dirname(out), { recursive: true })
+    writeFileSync(out, text)
+    return `${out}: ${analysis.source.tours?.length ?? 0} scenarios\n`
+  }
   if (sub === 'build') {
-    const { html, analysis } = await buildDesign(dir, { legacy })
+    const runFile = flags.run ? resolve(flags.run) : undefined
+    const { html, analysis, run } = await buildDesign(dir, {
+      legacy,
+      ...(runFile ? { run: (a: Parameters<typeof readRun>[1]) => readRun(runFile, a) } : {}),
+    })
     const out = resolve(flags.out ?? join(dir, 'machine.html'))
     mkdirSync(dirname(out), { recursive: true })
     writeFileSync(out, html)
     let said = `${out}: ${Math.round(html.length / 1024)} KB, ${analysis.checks} checks pass\n`
+    // The page links each screen by its path from the design folder, so the files go with it.
+    if (dirname(out) !== dir) {
+      const files = new Set(
+        Object.values(analysis.screens)
+          .filter((s): s is string => isString(s) && !/^https:/i.test(s))
+          .map(s => s.replace(/[#?].*$/, '')),
+      )
+      for (const file of files) {
+        mkdirSync(dirname(join(dirname(out), file)), { recursive: true })
+        copyFileSync(join(dir, file), join(dirname(out), file))
+      }
+      if (files.size)
+        said += `${files.size} screen file${files.size === 1 ? '' : 's'} copied next to the page\n`
+    }
+    if (run) {
+      const count = (r: string) => run.screens.filter(s => s.result === r).length
+      said += `screens: ${count('pass')} match, ${count('fail')} fails, ${count('missing')} not reached\n`
+      if (run.coverage) said += `${String(run.coverage).split('\n')[0]}\n`
+    }
     if (flags.artifact) {
       const copy = resolve(flags.artifact)
       mkdirSync(dirname(copy), { recursive: true })
@@ -78,5 +126,5 @@ export async function design(sub: string, dir: string, flags: DesignFlags): Prom
     }
     return said
   }
-  throw new DesignError(`design ${sub}: use new, check or build.`)
+  throw new DesignError(`design ${sub}: use new, check, build or gherkin.`)
 }
