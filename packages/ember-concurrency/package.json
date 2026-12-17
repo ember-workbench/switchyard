@@ -1,6 +1,6 @@
 {
   "name": "@switchyard-ts/ember-concurrency",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "Run ember-concurrency tasks from Switchyard @invoke: leaving the state cancels the task.",
   "keywords": [
     "ember-addon",
