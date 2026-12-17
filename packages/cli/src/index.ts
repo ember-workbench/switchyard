@@ -263,7 +263,7 @@ async function runConvert(
 }
 
 /** The CLI, testable: returns the exit code and writes to `out`. */
-export async function run(argv: string[], out: Out): Promise<number> {
+export async function run(argv: string[], out: { write(s: string): void }): Promise<number> {
   let parsed: Parsed
   try {
     parsed = parse(argv)
