@@ -53,43 +53,51 @@ interface Table {
   columns: Column[]
 }
 
+const NO_COLUMN_FORM = {
+  history: 'a history state has no column form; one column cannot store its record',
+  parallel: 'a nested parallel state has no column form; one column stores one leaf',
+} as const
+
+/** Each leaf state path of a column root, in document order. */
+function leafValues(root: StateConfig, prefix: string): string[] {
+  const values: string[] = []
+  const visit = (cfg: StateConfig, path: string) => {
+    const id = prefix && path ? `${prefix}.${path}` : prefix || path
+    if (cfg.type === 'history' || cfg.type === 'parallel')
+      throw new Error(`"${id}": ${NO_COLUMN_FORM[cfg.type]}`)
+    const children = Object.entries(cfg.states ?? {})
+    if (!children.length && path) values.push(path)
+    for (const [k, c] of children) visit(c, path ? `${path}.${k}` : k)
+  }
+  visit(root, '')
+  return values
+}
+
+/** The path of the leaf that the column starts in. */
+function initialLeaf(root: StateConfig): string {
+  let initial = ''
+  for (let cfg = root; Object.keys(cfg.states ?? {}).length;) {
+    const k = cfg.initial ?? Object.keys(cfg.states!)[0]!
+    initial = initial ? `${initial}.${k}` : k
+    cfg = cfg.states![k]!
+  }
+  return initial
+}
+
+function columnOf(key: string, root: StateConfig, prefix: string, name: string): Column {
+  const values = leafValues(root, prefix)
+  if (!values.length) throw new Error(`"${prefix || name}" has no states`)
+  const final = Object.keys(root.states ?? {}).filter(k => root.states![k]!.type === 'final')
+  return { key, values, initial: initialLeaf(root), final }
+}
+
 function tableOf(input: MachineClass | MachineConfig, record?: string): Table {
   const config = isFunction(input) ? input.toConfig() : input
   const name = identifier(record ?? (isFunction(input) ? input.name : 'Machine'))
   const regions = config.type === 'parallel'
-
-  const column = (key: string, root: StateConfig, prefix: string): Column => {
-    const values: string[] = []
-    const visit = (cfg: StateConfig, path: string) => {
-      const id = prefix && path ? `${prefix}.${path}` : prefix || path
-      if (cfg.type === 'history')
-        throw new Error(
-          `"${id}": a history state has no column form; one column cannot store its record`,
-        )
-      if (cfg.type === 'parallel')
-        throw new Error(
-          `"${id}": a nested parallel state has no column form; one column stores one leaf`,
-        )
-      const children = Object.entries(cfg.states ?? {})
-      if (!children.length && path) values.push(path)
-      for (const [k, c] of children) visit(c, path ? `${path}.${k}` : k)
-    }
-    visit(root, '')
-    if (!values.length) throw new Error(`"${prefix || name}" has no states`)
-
-    let initial = ''
-    for (let cfg = root; Object.keys(cfg.states ?? {}).length;) {
-      const k = cfg.initial ?? Object.keys(cfg.states!)[0]!
-      initial = initial ? `${initial}.${k}` : k
-      cfg = cfg.states![k]!
-    }
-    const final = Object.keys(root.states ?? {}).filter(k => root.states![k]!.type === 'final')
-    return { key, values, initial, final }
-  }
-
   const columns = regions
-    ? Object.entries(config.states ?? {}).map(([k, c]) => column(k, c, k))
-    : [column('state', config, '')]
+    ? Object.entries(config.states ?? {}).map(([k, c]) => columnOf(k, c, k, name))
+    : [columnOf('state', config, '', name)]
   if (regions && columns.some(c => c.key === 'id'))
     throw new Error('A region cannot have the name "id": "id" is the primary key of the row')
   return { name, regions, columns }
@@ -271,7 +279,12 @@ const REGIONS: Record<string, string> = {
 ${regions ? record(c => quote(c.key)) : ''}
 }
 
-/** The row of a machine: the active leaf state of each column. */
+${rowCodecRuntime(name)}`
+}
+
+/** The `toRow` and `fromRow` source: it is the same for each machine, but the row type. */
+function rowCodecRuntime(name: string): string {
+  return `/** The row of a machine: the active leaf state of each column. */
 export function toRow(machine: { snapshot(): Snapshot }): ${name}Row {
   const { configuration } = machine.snapshot()
   const row: Record<string, string> = {}
