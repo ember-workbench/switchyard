@@ -27,9 +27,9 @@ function expectLines(analysis: Analysis, step: Step, subject: string, first: boo
 function scenarioLines(
   analysis: Analysis,
   tour: NonNullable<Analysis['source']['tours']>[number],
-  say: Record<string, string>,
-  subject: string,
+  words: { say: Record<string, string>; subject: string },
 ): string[] {
+  const { say, subject } = words
   const lines: string[] = []
   if (tour.reqs?.length) lines.push(`  ${tour.reqs.map(r => `@${r}`).join(' ')}`)
   lines.push(`  Scenario: ${tour.name}`)
@@ -52,6 +52,6 @@ export function toGherkin(analysis: Analysis, subject: string): string {
     for (const [name, spec] of Object.entries(group)) say[name] = spec.say
   const lines = [`Feature: ${analysis.title}`, `  ${analysis.summary}`, '']
   for (const tour of design.tours ?? [])
-    lines.push(...scenarioLines(analysis, tour, say, subject), '')
+    lines.push(...scenarioLines(analysis, tour, { say, subject }), '')
   return lines.join('\n')
 }

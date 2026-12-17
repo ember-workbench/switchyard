@@ -98,7 +98,12 @@ function parseReport(file: string): unknown {
 }
 
 /** Reads the body of one attachment as JSON, into `matches` or `traces`. */
-function collect(a: Attachment, body: string, matches: Match[], traces: MachineTrace[]): void {
+function collect(
+  a: Attachment,
+  body: string,
+  found: { matches: Match[]; traces: MachineTrace[] },
+): void {
+  const { matches, traces } = found
   if (a.name.startsWith('design-match: ')) matches.push(JSON.parse(body) as Match)
   else if (a.name === 'switchyard-trace') traces.push(...[JSON.parse(body) as MachineTrace].flat())
 }
@@ -113,7 +118,7 @@ export function readRun(file: string, analysis: Analysis): RunSummary {
     const body = readBody(a, base)
     if (body === undefined) continue
     try {
-      collect(a, body, matches, traces)
+      collect(a, body, { matches, traces })
     } catch {
       throw new DesignError(`${file}: the attachment "${a.name}" is not JSON.`)
     }

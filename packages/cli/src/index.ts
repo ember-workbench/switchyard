@@ -105,6 +105,21 @@ function pickMachine(
   return [Class, name]
 }
 
+type Formatter = (Class: MachineClass, name: string, file: string) => string | Promise<string>
+
+const FORMATTERS: Record<DiagramFormat, Formatter> = {
+  mermaid: (Class, name) => toMermaid(toGraph(Class, name)),
+  dot: (Class, name) => toDot(toGraph(Class, name)),
+  svg: async (Class, name) => `${await toSvg(toGraph(Class, name))}\n`,
+  xstate: (Class, name) => `${JSON.stringify(toXState(Class, name), null, 2)}\n`,
+  scxml: (Class, name) => toScxml(Class, name),
+  interface: async (Class, name, file) => {
+    const signatures =
+      extname(file) === '.ts' ? (await eventSignatures(file))[Class.name] : undefined
+    return interfaceToMermaid(describeInterface(Class, name), signatures)
+  },
+}
+
 /** One machine of a module as text: a diagram, or xstate/SCXML. */
 export async function render(
   file: string,
@@ -113,23 +128,7 @@ export async function render(
 ) {
   const machines = await loadMachines(file, options)
   const [Class, name] = pickMachine(file, machines, options.exportName)
-  switch (format) {
-    case 'mermaid':
-      return toMermaid(toGraph(Class, name))
-    case 'dot':
-      return toDot(toGraph(Class, name))
-    case 'svg':
-      return `${await toSvg(toGraph(Class, name))}\n`
-    case 'xstate':
-      return `${JSON.stringify(toXState(Class, name), null, 2)}\n`
-    case 'scxml':
-      return toScxml(Class, name)
-    case 'interface': {
-      const signatures =
-        extname(file) === '.ts' ? (await eventSignatures(file))[Class.name] : undefined
-      return interfaceToMermaid(describeInterface(Class, name), signatures)
-    }
-  }
+  return FORMATTERS[format](Class, name, file)
 }
 
 /** An xstate JSON or SCXML file as decorated-class source. */
@@ -245,6 +244,24 @@ async function convert(command: string, file: string, values: Parsed['values']):
 const isCommand = (command: string | undefined): command is string =>
   ['diagram', 'export', 'import'].includes(command ?? '')
 
+/** Runs `diagram`, `export` or `import` and writes the text, or the message of an error. */
+async function runConvert(
+  positionals: string[],
+  values: Parsed['values'],
+  out: Out,
+): Promise<number> {
+  const [command, file] = positionals as [string, string]
+  try {
+    out.write(
+      command === 'import' ? importSource(file, values.name) : await convert(command, file, values),
+    )
+    return 0
+  } catch (error) {
+    out.write(`switchyard: ${(error as Error).message}\n`)
+    return 1
+  }
+}
+
 /** The CLI, testable: returns the exit code and writes to `out`. */
 export async function run(argv: string[], out: Out): Promise<number> {
   let parsed: Parsed
@@ -256,18 +273,9 @@ export async function run(argv: string[], out: Out): Promise<number> {
   }
   const { values, positionals } = parsed
   if (positionals[0] === 'design' && !values.help) return runDesign(parsed, out)
-  const [command, file] = positionals
-  if (values.help || !file || !isCommand(command)) {
+  if (values.help || !positionals[1] || !isCommand(positionals[0])) {
     out.write(USAGE)
     return values.help ? 0 : 1
   }
-  try {
-    out.write(
-      command === 'import' ? importSource(file, values.name) : await convert(command, file, values),
-    )
-    return 0
-  } catch (error) {
-    out.write(`switchyard: ${(error as Error).message}\n`)
-    return 1
-  }
+  return runConvert(positionals, values, out)
 }

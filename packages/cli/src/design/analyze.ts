@@ -311,23 +311,41 @@ function transitionLines(
   ]
 }
 
-/**
- * The machine as SCXML, with each note and reason as a comment. The ids are the chart's state
- * paths; a parallel root is `<parallel id="root">`.
- */
-function scxml(
-  g: Graph,
-  title: string,
-  notes: Record<string, Note>,
-  reasons: Record<string, string>,
-): string {
-  const lines: string[] = []
+/** The notes and the reasons that SCXML shows as comments. */
+interface ScxmlText {
+  notes: Record<string, Note>
+  reasons: Record<string, string>
+}
+
+/** The transitions of a graph by source. Throws for a delayed transition or an invoke. */
+function transitionsBySource(g: Graph): Map<string, Graph['transitions']> {
   const from = new Map<string, Graph['transitions']>()
   for (const t of g.transitions) {
     if (/^(after |done: |error: )/.test(t.event))
       throw new Error(`${t.event}: delayed transitions and invokes have no SCXML form here`)
     from.set(t.source, [...(from.get(t.source) ?? []), t])
   }
+  return from
+}
+
+const STATE_TAGS: Partial<Record<GraphState['type'], string>> = {
+  parallel: 'parallel',
+  final: 'final',
+}
+const stateTag = (s: GraphState) => STATE_TAGS[s.type] ?? 'state'
+
+/** The start of the `scxml` element, with no `initial`. */
+const scxmlHead = (g: Graph) =>
+  `<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sy="https://ember-workbench.dev/switchyard" sy:descriptors="exact" version="1.0" name="${esc(g.name)}"`
+
+/**
+ * The machine as SCXML, with each note and reason as a comment. The ids are the chart's state
+ * paths; a parallel root is `<parallel id="root">`.
+ */
+function scxml(g: Graph, title: string, text: ScxmlText): string {
+  const { notes, reasons } = text
+  const lines: string[] = []
+  const from = transitionsBySource(g)
   const body = (s: GraphState, n: number) => {
     if (s.invoke.length)
       throw new Error(`${s.id}: delayed transitions and invokes have no SCXML form here`)
@@ -342,24 +360,22 @@ function scxml(
       lines.push(`${pad(n)}<history id="${esc(s.id)}" type="${s.history ?? 'shallow'}"/>`)
       return
     }
-    const tag = s.type === 'parallel' ? 'parallel' : s.type === 'final' ? 'final' : 'state'
+    const tag = stateTag(s)
     const init = s.type === 'compound' && s.initial ? ` initial="${esc(s.initial)}"` : ''
     lines.push(`${pad(n)}<${tag} id="${esc(s.id || 'root')}"${init}>`)
     body(s, n + 1)
     lines.push(`${pad(n)}</${tag}>`)
   }
-  const r = g.root
-  const head = `<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sy="https://ember-workbench.dev/switchyard" sy:descriptors="exact" version="1.0" name="${esc(g.name)}"`
   lines.push(
     '<?xml version="1.0" encoding="UTF-8"?>',
     comment(`${title}. Written by switchyard design from ${g.name}.`),
   )
-  if (r.type === 'parallel') {
-    lines.push(`${head} initial="root">`)
-    node(r, 1)
+  if (g.root.type === 'parallel') {
+    lines.push(`${scxmlHead(g)} initial="root">`)
+    node(g.root, 1)
   } else {
-    lines.push(`${head}${r.initial ? ` initial="${esc(r.initial)}"` : ''}>`)
-    body(r, 1)
+    lines.push(`${scxmlHead(g)}${g.root.initial ? ` initial="${esc(g.root.initial)}"` : ''}>`)
+    body(g.root, 1)
   }
   lines.push('</scxml>')
   return lines.join('\n')
@@ -475,42 +491,52 @@ function reasonMethod(m: Model, t: Graph['transitions'][number]): string | undef
   return t.event === 'always' ? t.actions.find(a => m.docs.always.has(a)) : t.event
 }
 
+const reasonKey = (t: Graph['transitions'][number]) => `${t.event}@${t.source}`
+
+/** The problem of a transition that has no reason. */
+function noReason(t: Graph['transitions'][number], method: string | undefined): string {
+  return `transition ${t.source} --${t.event}--> ${t.target ?? '(no target)'} has no reason: give ${method ?? 'its @always method'} JSDoc or reasons["${reasonKey(t)}"]`
+}
+
 function buildReasons(m: Model): Record<string, string> {
   const reasons: Record<string, string> = {}
   for (const t of m.graph.transitions) {
-    const k = `${t.event}@${t.source}`
     const method = reasonMethod(m, t)
-    const r = m.d.reasons?.[k] ?? (method ? m.docs.events[method] : undefined)
-    if (r) reasons[k] = r
-    else
-      m.problems.push(
-        `transition ${t.source} --${t.event}--> ${t.target ?? '(no target)'} has no reason: give ${method ?? 'its @always method'} JSDoc or reasons["${k}"]`,
-      )
+    const r = m.d.reasons?.[reasonKey(t)] ?? (method ? m.docs.events[method] : undefined)
+    if (r) reasons[reasonKey(t)] = r
+    else m.problems.push(noReason(t, method))
   }
+  const keys = new Set(m.graph.transitions.map(reasonKey))
   for (const k of Object.keys(m.d.reasons ?? {}))
-    if (!m.graph.transitions.some(t => `${t.event}@${t.source}` === k))
-      m.problems.push(`reasons["${k}"] names no transition`)
+    if (!keys.has(k)) m.problems.push(`reasons["${k}"] names no transition`)
   return reasons
 }
 
 /** Checks one entry of `events`, and adds the machine events that it covers to `covered`. */
-function checkEventSpec(
-  m: Model,
-  [name, spec]: [string, SpecOf],
-  { machineEvents, covered }: { machineEvents: Set<string>; covered: Set<string> },
-): void {
-  if (machineEvents.has(name)) covered.add(name)
+interface Seen {
+  machineEvents: Set<string>
+  covered: Set<string>
+}
+
+/** Checks the events that `via` names, and marks them covered. */
+function checkVia(m: Model, name: string, via: string[], seen: Seen): void {
+  for (const v of via) {
+    if (!seen.machineEvents.has(v))
+      m.problems.push(`events.${name}.via names "${v}", which is not an event of the machine`)
+    seen.covered.add(v)
+  }
+}
+
+function checkEventSpec(m: Model, [name, spec]: [string, SpecOf], seen: Seen): void {
+  const own = seen.machineEvents.has(name)
+  if (own) seen.covered.add(name)
   else if (!spec.via && !spec.call)
     m.problems.push(
       `events.${name} is not an event of the machine: give it via (a plain method) or call`,
     )
-  for (const v of spec.via ?? []) {
-    if (!machineEvents.has(v))
-      m.problems.push(`events.${name}.via names "${v}", which is not an event of the machine`)
-    covered.add(v)
-  }
+  checkVia(m, name, spec.via ?? [], seen)
   const proto = m.cls.prototype as Record<string, unknown>
-  if (!spec.call && !machineEvents.has(name) && !isFunction(proto[name]))
+  if (!spec.call && !own && !isFunction(proto[name]))
     m.problems.push(`events.${name}: the machine has no method ${name}`)
 }
 
@@ -599,12 +625,16 @@ function checkInputs(m: Model): void {
   for (const [name, spec] of Object.entries(inputs))
     if (spec.sends && !m.specs[spec.sends])
       m.problems.push(`inputs.${name}.sends names no event in design.ts`)
+}
+
+function checkKeys(m: Model): void {
   for (const [key, ev] of Object.entries(m.d.keys ?? {}))
     if (!m.specs[ev]) m.problems.push(`keys.${key} names no event in design.ts`)
 }
 
 function checkUiShape(m: Model, ui: string): void {
   checkInputs(m)
+  checkKeys(m)
   if (!/data-send=|data-on=/.test(ui) && !m.d.setup)
     m.problems.push('ui.html sends no events: use data-send or data-on, or a setup script')
   if (/<script[\s>]/i.test(ui))
@@ -625,22 +655,26 @@ function checkLinks(m: Model): void {
       )
 }
 
+function checkChangelog(m: Model): void {
+  if (!m.d.changelog?.length) m.problems.push('changelog is empty: add a row for the first draft')
+  for (const row of m.d.changelog ?? [])
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(row.date) || !row.author || !row.change)
+      m.problems.push(
+        `changelog row ${JSON.stringify(row)} needs a YYYY-MM-DD date, an author and a change`,
+      )
+}
+
 function checkHeader(m: Model): void {
   const { d, problems } = m
   checkLinks(m)
   if (!d.owner?.trim()) problems.push('owner is empty: say who owns the design')
-  if (!d.changelog?.length) problems.push('changelog is empty: add a row for the first draft')
-  for (const row of d.changelog ?? [])
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(row.date) || !row.author || !row.change)
-      problems.push(
-        `changelog row ${JSON.stringify(row)} needs a YYYY-MM-DD date, an author and a change`,
-      )
+  checkChangelog(m)
   if (d.status && !['Draft', 'In review', 'Approved'].includes(d.status))
     problems.push(`status "${d.status}" must be Draft, In review or Approved`)
 }
 
 /** Checks one screen of `design.ts`. */
-function checkScreen(m: Model, dir: string, state: string, screen: Screen): void {
+function checkScreen(m: Model, dir: string, [state, screen]: [string, Screen]): void {
   const at = `screens[${JSON.stringify(state)}]`
   if (!m.ids.has(state)) m.problems.push(`${at} names no state`)
   if (!isString(screen)) {
@@ -664,7 +698,7 @@ function checkScreens(m: Model, dir: string, leaves: string[]): void {
       m.problems.push(
         `screens: state "${leaf}" has no screen: give a design ref, or { ui: false, why }`,
       )
-  for (const [state, screen] of Object.entries(screens)) checkScreen(m, dir, state, screen)
+  for (const entry of Object.entries(screens)) checkScreen(m, dir, entry)
 }
 
 /** The problem of an SCXML round trip, or undefined when the document reads back the same. */
@@ -688,7 +722,7 @@ function buildScxml(
 ): string {
   let xml = ''
   try {
-    xml = scxml(m.graph, m.d.title, notes, reasons)
+    xml = scxml(m.graph, m.d.title, { notes, reasons })
     const problem = roundTripProblem(m.graph, xml)
     if (problem) m.problems.push(problem)
   } catch (e) {
@@ -698,13 +732,13 @@ function buildScxml(
 }
 
 /** One target: the text that `make` gives, or a comment that says why the machine has none. */
-function makeTarget(id: string, label: string, about: string, make: () => string): DesignTarget {
+function makeTarget(info: Omit<DesignTarget, 'source'>, make: () => string): DesignTarget {
   try {
-    return { id, label, about, source: make().trimEnd() }
+    return { ...info, source: make().trimEnd() }
   } catch (e) {
     // A target cannot hold each machine (a row has no column for a history state, for example).
-    const source = `// This machine has no ${label} form.\n// ${(e as Error).message}`
-    return { id, label, about, source }
+    const source = `// This machine has no ${info.label} form.\n// ${(e as Error).message}`
+    return { ...info, source }
   }
 }
 
@@ -712,23 +746,25 @@ function buildTargets(m: Model, dir: string): DesignTarget[] {
   const { cls, graph } = m
   // A table of orders, not of order machines.
   const record = cls.name.replace(/Machine$/, '') || cls.name
+  const target = (id: string, label: string, about: string, make: () => string) =>
+    makeTarget({ id, label, about }, make)
   return [
-    makeTarget('class', 'Class', 'The Switchyard model: the source of each other view.', () =>
+    target('class', 'Class', 'The Switchyard model: the source of each other view.', () =>
       readFileSync(join(dir, 'machine.ts'), 'utf8'),
     ),
-    makeTarget('xstate', 'xstate', 'xstate v5 JSON, from toXState. Stately Studio reads it.', () =>
+    target('xstate', 'xstate', 'xstate v5 JSON, from toXState. Stately Studio reads it.', () =>
       JSON.stringify(toXState(cls, cls.name), null, 2),
     ),
-    makeTarget('mermaid', 'Mermaid', 'A Mermaid state diagram, from toMermaid.', () =>
+    target('mermaid', 'Mermaid', 'A Mermaid state diagram, from toMermaid.', () =>
       toMermaid(graph),
     ),
-    makeTarget('drizzle', 'Drizzle', 'A Drizzle table with one state column for each region.', () =>
+    target('drizzle', 'Drizzle', 'A Drizzle table with one state column for each region.', () =>
       toDrizzle(cls, { name: record }),
     ),
-    makeTarget('prisma', 'Prisma', 'A Prisma model with one state column for each region.', () =>
+    target('prisma', 'Prisma', 'A Prisma model with one state column for each region.', () =>
       toPrisma(cls, { name: record }),
     ),
-    makeTarget(
+    target(
       'server',
       'Server',
       'Server code that saves the machine to a row and restores it from one.',
@@ -813,7 +849,8 @@ function sendStep(s: Session, step: Tour['steps'][number], at: string): string |
 }
 
 /** The failures of the `expect` and `emits` checks of a step. */
-function checkStep(m: Model, s: Session, step: Tour['steps'][number], at: string): string[] {
+function checkStep(m: Model, s: Session, step: Tour['steps'][number] & { at: string }): string[] {
+  const { at } = step
   const on = activePaths(s.machine)
   const failures = Object.entries(step.expect ?? {}).map(pair =>
     expectFailure(m, { at, step, on }, pair),
@@ -837,7 +874,7 @@ function runTour(m: Model, tour: Tour): string[] {
     if (pageArgs) failures.push(pageArgs)
     const thrown = sendStep(session, step, at)
     if (thrown) failures.push(thrown)
-    else failures.push(...checkStep(m, session, step, at))
+    else failures.push(...checkStep(m, session, { ...step, at }))
   })
   return failures
 }
@@ -874,16 +911,26 @@ interface Parts {
   leaves: string[]
 }
 
-function assemble(m: Model, parts: Parts, svg: string): Analysis {
-  const { d } = m
+/** The fields of the analysis that the design gives as they are. */
+function designFields(d: DesignOf) {
   return {
     title: d.title,
     summary: d.summary,
-    name: m.graph.name,
     links: d.links ?? [],
     status: d.status ?? 'Draft',
     owner: d.owner ?? '',
     changelog: d.changelog ?? [],
+    actions: d.actions,
+    screens: d.screens ?? {},
+    source: d as Design<unknown>,
+  }
+}
+
+function assemble(m: Model, parts: Parts, svg: string): Analysis {
+  const { d } = m
+  return {
+    ...designFields(d),
+    name: m.graph.name,
     graph: m.graph,
     svg,
     scxml: parts.xml,
@@ -891,17 +938,14 @@ function assemble(m: Model, parts: Parts, svg: string): Analysis {
     notes: parts.notes,
     reasons: parts.reasons,
     eventDocs: m.docs.events,
-    actions: d.actions,
     emits: [...m.docs.emits],
     tours: parts.tours,
     checks: (d.tours ?? []).reduce(
       (n, t) => n + t.steps.filter(s => s.expect || s.emits).length,
       0,
     ),
-    screens: d.screens ?? {},
     leaves: parts.leaves,
     machineClass: m.cls,
-    source: d as Design<unknown>,
     problems: m.problems,
   }
 }

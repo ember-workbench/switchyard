@@ -393,7 +393,8 @@ function preview(events: string[], buttons: string[] = [], states: string[] = []
 let noted: string | undefined
 
 /** The list of the transitions from a state, with the reason of each. */
-function transitionsHtml(out: GraphTransition[]): string {
+function transitionsHtml(path: string): string {
+  const out = data.graph.transitions.filter(t => t.source === path)
   if (!out.length) return ''
   const items = out
     .map(
@@ -423,7 +424,7 @@ function shownByHtml(count: number): string {
 }
 
 /** The panel of the note of a state. */
-function noteHtml(path: string, n: Note, out: GraphTransition[], shownBy: number): string {
+function noteHtml(path: string, n: Note, shownBy: number): string {
   const isOn = activePaths().has(path)
   const body = (n.body ?? '')
     .split('\n\n')
@@ -436,7 +437,7 @@ function noteHtml(path: string, n: Note, out: GraphTransition[], shownBy: number
     <p class="note-summary">${esc(n.summary ?? '')}</p>
     ${body}
     ${noteHints(n)}
-    ${transitionsHtml(out)}
+    ${transitionsHtml(path)}
     ${shownByHtml(shownBy)}`
 }
 
@@ -447,11 +448,10 @@ function showNote(path: string): void {
   for (const el of qa('.sd-linked', root)) el.classList.remove('sd-linked')
   if (!n) return void (q('#note').innerHTML = '')
   if (path) stateEl(path)?.classList.add('sy-noted')
-  const out = data.graph.transitions.filter(t => t.source === path)
   const shownBy = qa('[data-when]', root).filter(el =>
     el.dataset.when!.split(/[\s|]+/).includes(path),
   )
-  q('#note').innerHTML = noteHtml(path, n, out, shownBy.length)
+  q('#note').innerHTML = noteHtml(path, n, shownBy.length)
   for (const el of shownBy) el.classList.add('sd-linked')
 }
 
@@ -471,20 +471,29 @@ for (const g of qa<SVGGElement>('.sy-transition', svg)) {
 }
 
 // ------------------------------------------------------------------ the XML and the text views
-/** The data attribute of an SCXML line: its state, or its transition (`source|event|target`). */
-function xmlAttrs(line: string, stack: string[]): string {
-  let attrs = ''
+/** The state attribute of an SCXML line that opens a state. Keeps the stack of open states. */
+function xmlStateAttr(line: string, stack: string[]): string {
   const open = line.match(/<(state|parallel|final|history) id="([^"]*)"/)
-  if (open) {
-    const id = open[2] === 'root' ? '' : open[2]
-    attrs = ` data-xml-state="${esc(id)}"`
-    if (!/\/>\s*$/.test(line)) stack.push(id)
-  } else if (/<\/(state|parallel|final)>/.test(line)) stack.pop()
-  if (!/<transition[\s>]/.test(line)) return attrs
+  if (!open) {
+    if (/<\/(state|parallel|final)>/.test(line)) stack.pop()
+    return ''
+  }
+  const id = open[2] === 'root' ? '' : open[2]
+  if (!/\/>\s*$/.test(line)) stack.push(id)
+  return ` data-xml-state="${esc(id)}"`
+}
+
+/** The edge attribute of an SCXML transition line: `source|event|target`. */
+function xmlEdgeAttr(line: string, source: string): string {
   const event = line.match(/ event="([^"]*)"/)?.[1] ?? 'always'
   const target = line.match(/ target="([^"]*)"/)?.[1]
-  const source = stack[stack.length - 1] ?? ''
   return ` data-xml-edge="${esc(`${source}|${event}|${target === 'root' ? '' : (target ?? source)}`)}"`
+}
+
+/** The data attribute of an SCXML line: its state, or its transition. */
+function xmlAttrs(line: string, stack: string[]): string {
+  const attrs = xmlStateAttr(line, stack)
+  return /<transition[\s>]/.test(line) ? xmlEdgeAttr(line, stack[stack.length - 1] ?? '') : attrs
 }
 
 /** One SCXML line as HTML, with its comments, tags and attributes coloured. */

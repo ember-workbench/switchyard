@@ -170,20 +170,25 @@ function accentDeclarations(l: Livery): { light: string[]; dark: string[] } {
   }
 }
 
-/** The favicon and the style that put the livery on the page, or '' with no livery. */
-export function liveryHead(l: Livery | undefined): string {
-  if (!l) return ''
-  const { light, dark } = accentDeclarations(l)
-  if (l.fontSans) light.push(`--sd-sans: ${l.fontSans}`)
-  if (l.fontMono) light.push(`--sd-mono: ${l.fontMono}`)
+/** The `:root` rules of the livery: the light values, and the dark ones for each way to ask. */
+function liveryRules(light: string[], dark: string[]): string[] {
   const darkCss = dark.join('; ')
-  const css = [
+  return [
     light.length ? `:root { ${light.join('; ')} }` : '',
     darkCss
       ? `@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { ${darkCss} } }`
       : '',
     darkCss ? `:root[data-theme='dark'] { ${darkCss} }` : '',
   ].filter(Boolean)
+}
+
+/** The favicon and the style that put the livery on the page, or '' with no livery. */
+export function liveryHead(l: Livery | undefined): string {
+  if (!l) return ''
+  const { light, dark } = accentDeclarations(l)
+  if (l.fontSans) light.push(`--sd-sans: ${l.fontSans}`)
+  if (l.fontMono) light.push(`--sd-mono: ${l.fontMono}`)
+  const css = liveryRules(light, dark)
   const square = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="${l.accent ?? '#4f46e5'}"/></svg>`
   const uri = logo(l)?.uri ?? `data:image/svg+xml;base64,${Buffer.from(square).toString('base64')}`
   return `<link rel="icon" href="${uri}" /><style id="sd-livery">${css.join('\n')}</style>`
