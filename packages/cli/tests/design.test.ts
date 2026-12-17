@@ -478,3 +478,60 @@ describe('the examples in the guide', () => {
     60_000,
   )
 })
+
+describe('design check: more rules', () => {
+  it('finds an event group entry that is not an event, and a via that names no event', async () => {
+    edit(
+      'design.ts',
+      "      submit: { say: 'Save on the form' },",
+      "      submit: { say: 'Save on the form' },\n      bogus: { say: 'x' },\n      other: { say: 'y', via: ['nope'] },",
+    )
+    const found = await problems()
+    expect(found).toContain('events.bogus is not an event of the machine: give it via')
+    expect(found).toContain('events.bogus: the machine has no method bogus')
+    expect(found).toContain('events.other.via names "nope", which is not an event of the machine')
+  })
+
+  it('finds a data-text for no watch value, an input that sends no event, and a bad key', async () => {
+    edit('ui.html', '<label>Name', '<b data-text="Nothing"></b><label>Name')
+    edit(
+      'design.ts',
+      '    canEdit: {',
+      "    other: { label: 'o', value: true, sends: 'ghost' },\n    canEdit: {",
+    )
+    edit('design.ts', 'keys: {},', "keys: { x: 'ghost' },")
+    const found = await problems()
+    expect(found).toContain('ui.html: data-text="Nothing" names no watch value')
+    expect(found).toContain('inputs.other.sends names no event in design.ts')
+    expect(found).toContain('keys.x names no event in design.ts')
+  })
+
+  it('finds a data-on pair with no event, and a UI with a script', async () => {
+    edit('ui.html', '<label>Name', '<i data-on="click:ghost"></i><script></script><label>Name')
+    const found = await problems()
+    expect(found).toContain('"click:ghost" must be domEvent:event, with an event in design.ts')
+    expect(found).toContain('ui.html has a script')
+  })
+
+  it('finds a UI that sends no events', async () => {
+    edit('ui.html', /data-send="[a-z]+"/g, '')
+    expect(await problems()).toContain('ui.html sends no events')
+  })
+
+  it('finds a changelog row that is not complete', async () => {
+    edit('design.ts', "change: 'First draft.'", "change: ''")
+    expect(await problems()).toContain('needs a YYYY-MM-DD date, an author and a change')
+  })
+
+  it('finds a tour that expects a state that is not there, and a step that throws', async () => {
+    edit(
+      'design.ts',
+      "expect: { save: 'saving' },\n          emits",
+      "expect: { save: 'gone' },\n          emits",
+    )
+    edit('design.ts', "send: 'saved',", "send: 'ghost',")
+    const found = await problems()
+    expect(found).toContain('expect names no state "save.gone"')
+    expect(found).toContain('(ghost): no event ghost in design.ts')
+  })
+})

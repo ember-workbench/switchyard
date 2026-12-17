@@ -43,6 +43,21 @@ function fail(key: string, why: string): never {
   throw new DesignError(`${CONFIG}: livery.${key} ${why}`)
 }
 
+/** The values of the keys that are in `keys`, when each one matches `re`. */
+function checked<K extends 'accent' | 'accentDark' | 'fontSans' | 'fontMono'>(
+  keys: readonly K[],
+  value: (key: string) => string | undefined,
+  [re, message]: [RegExp, string],
+): Pick<Livery, K> {
+  const out = {} as Pick<Livery, K>
+  for (const key of keys) {
+    const v = value(key)
+    if (v !== undefined && !re.test(v)) fail(key, message)
+    out[key] = v as Pick<Livery, K>[K]
+  }
+  return out
+}
+
 /** Checks the livery of the config, or throws a {@link DesignError} that names the bad key. */
 function check(root: string, raw: Record<string, unknown>): Livery {
   const value = (key: string) => {
@@ -52,16 +67,11 @@ function check(root: string, raw: Record<string, unknown>): Livery {
     return v
   }
   const l: Livery = { root }
-  for (const key of ['accent', 'accentDark'] as const) {
-    const v = value(key)
-    if (v !== undefined && !HEX.test(v)) fail(key, 'must be a colour such as #e11d48')
-    l[key] = v
-  }
-  for (const key of ['fontSans', 'fontMono'] as const) {
-    const v = value(key)
-    if (v !== undefined && !FONT.test(v)) fail(key, 'must be a list of font names')
-    l[key] = v
-  }
+  Object.assign(
+    l,
+    checked(['accent', 'accentDark'], value, [HEX, 'must be a colour such as #e11d48']),
+    checked(['fontSans', 'fontMono'], value, [FONT, 'must be a list of font names']),
+  )
   const logo = value('logo')
   if (logo !== undefined) {
     const clean = normalize(logo)
@@ -141,37 +151,44 @@ function accentVars(accent: string, ink: string, soft: string): string {
   ].join('; ')
 }
 
-/** The favicon and the style that put the livery on the page, or '' with no livery. */
-export function liveryHead(l: Livery | undefined): string {
-  if (!l) return ''
-  const light: string[] = []
-  const dark: string[] = []
-  if (l.accent) {
-    const a = l.accent
-    const d = l.accentDark ?? `color-mix(in oklab, ${a} 62%, #fff)`
-    light.push(
+/** The CSS declarations of the accent, for the light and the dark theme. */
+function accentDeclarations(l: Livery): { light: string[]; dark: string[] } {
+  if (!l.accent) return { light: [], dark: l.accentDark ? [`--sd-accent: ${l.accentDark}`] : [] }
+  const a = l.accent
+  const d = l.accentDark ?? `color-mix(in oklab, ${a} 62%, #fff)`
+  return {
+    light: [
       accentVars(a, `color-mix(in oklab, ${a} 78%, #000)`, `color-mix(in oklab, ${a} 14%, #fff)`),
-    )
-    dark.push(
+    ],
+    dark: [
       accentVars(
         d,
         `color-mix(in oklab, ${d} 55%, #fff)`,
         `color-mix(in oklab, ${d} 30%, #111a2e)`,
       ),
-    )
-  } else if (l.accentDark) {
-    dark.push(`--sd-accent: ${l.accentDark}`)
+    ],
   }
-  if (l.fontSans) light.push(`--sd-sans: ${l.fontSans}`)
-  if (l.fontMono) light.push(`--sd-mono: ${l.fontMono}`)
-  const darkCss = dark.length ? dark.join('; ') : ''
-  const css = [
+}
+
+/** The `:root` rules of the livery: the light values, and the dark ones for each way to ask. */
+function liveryRules(light: string[], dark: string[]): string[] {
+  const darkCss = dark.join('; ')
+  return [
     light.length ? `:root { ${light.join('; ')} }` : '',
     darkCss
       ? `@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { ${darkCss} } }`
       : '',
     darkCss ? `:root[data-theme='dark'] { ${darkCss} }` : '',
   ].filter(Boolean)
+}
+
+/** The favicon and the style that put the livery on the page, or '' with no livery. */
+export function liveryHead(l: Livery | undefined): string {
+  if (!l) return ''
+  const { light, dark } = accentDeclarations(l)
+  if (l.fontSans) light.push(`--sd-sans: ${l.fontSans}`)
+  if (l.fontMono) light.push(`--sd-mono: ${l.fontMono}`)
+  const css = liveryRules(light, dark)
   const square = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="${l.accent ?? '#4f46e5'}"/></svg>`
   const uri = logo(l)?.uri ?? `data:image/svg+xml;base64,${Buffer.from(square).toString('base64')}`
   return `<link rel="icon" href="${uri}" /><style id="sd-livery">${css.join('\n')}</style>`
