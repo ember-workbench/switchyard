@@ -58,16 +58,18 @@ const NO_COLUMN_FORM = {
   parallel: 'a nested parallel state has no column form; one column stores one leaf',
 } as const
 
+const dotted = (a: string, b: string) => (a ? `${a}.${b}` : b)
+
 /** Each leaf state path of a column root, in document order. */
 function leafValues(root: StateConfig, prefix: string): string[] {
   const values: string[] = []
   const visit = (cfg: StateConfig, path: string) => {
-    const id = prefix && path ? `${prefix}.${path}` : prefix || path
+    const id = path ? dotted(prefix, path) : prefix
     if (cfg.type === 'history' || cfg.type === 'parallel')
       throw new Error(`"${id}": ${NO_COLUMN_FORM[cfg.type]}`)
     const children = Object.entries(cfg.states ?? {})
     if (!children.length && path) values.push(path)
-    for (const [k, c] of children) visit(c, path ? `${path}.${k}` : k)
+    for (const [k, c] of children) visit(c, dotted(path, k))
   }
   visit(root, '')
   return values

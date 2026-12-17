@@ -174,7 +174,7 @@ function addTransition(doc: Doc, parts: Parts, c: XmlNode) {
   on[event] = [...[on[event] ?? []].flat(), t]
 }
 
-function addInitial(doc: Doc, n: XmlNode, parts: Parts, c: XmlNode) {
+function addInitial(doc: Doc, n: XmlNode, parts: Parts, c: XmlNode): void {
   const t = childrenOf(c).find(x => tagOf(x) === 'transition')
   if (t && childrenOf(t).length) throw new Error('Executable content in <initial> is not supported')
   parts.initial = firstChildKey(
@@ -185,15 +185,26 @@ function addInitial(doc: Doc, n: XmlNode, parts: Parts, c: XmlNode) {
   )
 }
 
+type ChildHandler = (doc: Doc, n: XmlNode, parts: Parts, c: XmlNode) => void
+const addActions = (key: 'entry' | 'exit'): ChildHandler => {
+  return (doc, _n, { out }, c) => void (out[key] ??= []).push(...executableOf(doc, c))
+}
+const CHILD_HANDLERS = new Map<string, ChildHandler>([
+  ['transition', (doc, _n, parts, c) => addTransition(doc, parts, c)],
+  ['onentry', addActions('entry')],
+  ['onexit', addActions('exit')],
+  ['initial', addInitial],
+])
+
 function addChild(doc: Doc, n: XmlNode, parts: Parts, c: XmlNode) {
   const ctag = tagOf(c)!
-  const { out } = parts
-  if (STATES.has(ctag)) parts.states[lastKey(doc.pathOf.get(doc.ids.get(c)!)!)] = buildState(doc, c)
-  else if (ctag === 'transition') addTransition(doc, parts, c)
-  else if (ctag === 'onentry') (out.entry ??= []).push(...executableOf(doc, c))
-  else if (ctag === 'onexit') (out.exit ??= []).push(...executableOf(doc, c))
-  else if (ctag === 'initial') addInitial(doc, n, parts, c)
-  else throw new Error(`<${ctag}> is not supported`)
+  if (STATES.has(ctag)) {
+    parts.states[lastKey(doc.pathOf.get(doc.ids.get(c)!)!)] = buildState(doc, c)
+    return
+  }
+  const handler = CHILD_HANDLERS.get(ctag)
+  if (!handler) throw new Error(`<${ctag}> is not supported`)
+  handler(doc, n, parts, c)
 }
 
 function buildState(doc: Doc, n: XmlNode): StateConfig {
