@@ -120,3 +120,48 @@ describe('modelTests', () => {
     expect(() => modelTests({ ...model, states })).toThrow(/no check for state "failed"/)
   })
 })
+
+describe('modelTests with screens', () => {
+  const screens = {
+    idle: 'ui.html#s=idle',
+    loading: { ui: false as const, why: 'It shows for less than a second.' },
+    done: 'ui.html#s=done',
+    failed: 'ui.html#s=failed',
+    retrying: 'ui.html#s=retrying',
+  }
+
+  it('compares the screen of each state after its check', async () => {
+    const seen: string[] = []
+    const tests = modelTests({
+      ...model,
+      screens,
+      matchScreen: (_h: FetcherHarness, ref: string, state: string) =>
+        void seen.push(`${state}=${ref}`),
+    })
+    await tests.find(t => t.name === 'fetch → resolve → done')!.run(harness())
+    expect(seen).toEqual(['idle=ui.html#s=idle', 'done=ui.html#s=done'])
+  })
+
+  it('names the state and the design when a screen does not match', async () => {
+    const tests = modelTests({
+      ...model,
+      screens,
+      matchScreen: (_h: FetcherHarness, ref: string) => {
+        if (ref.endsWith('failed')) throw new Error('region "retry" moved 14 px right')
+      },
+    })
+    await expect(
+      tests.find(t => t.name === 'fetch → reject → failed')!.run(harness()),
+    ).rejects.toThrow(
+      /after fetch → reject, the screen of failed does not match ui.html#s=failed: region "retry" moved 14 px right/,
+    )
+  })
+
+  it('requires matchScreen with screens, and a screen or a reason for each state reached', () => {
+    expect(() => modelTests({ ...model, screens })).toThrow(/screens needs matchScreen/)
+    const { done: _d, ...fewer } = screens
+    expect(() => modelTests({ ...model, screens: fewer, matchScreen: () => {} })).toThrow(
+      /no screen for state "done": give a design ref, or \{ ui: false, why \}/,
+    )
+  })
+})

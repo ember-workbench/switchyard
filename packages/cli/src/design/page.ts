@@ -12,6 +12,7 @@ import {
 } from './analyze.js'
 import { brandMarkup, findLivery, liveryHead } from './livery.js'
 import { assets, contractModule, playerModule } from './paths.js'
+import { screenResults, type RunSummary, type ScreenResult } from './run.js'
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 
@@ -57,10 +58,23 @@ function href(link: { label: string; href: string }): string {
  * The page for a design, from its analysis and the page script. When the repo has a skillsaw
  * livery, the page uses its name, logo, colours and fonts.
  */
-export function page(dir: string, result: Analysis, bundle: string): string {
+export function page(dir: string, result: Analysis, bundle: string, run?: RunSummary): string {
   const livery = findLivery(dir)
-  const svg = result.svg.replace(/<style>.*?<\/style>/gs, '')
-  const { svg: _svg, problems: _problems, tours: _tours, ...data } = result
+  const screens = run?.screens ?? screenResults(result)
+  const resultOf = new Map(screens.map(s => [s.state, s.result]))
+  const svg = result.svg
+    .replace(/<style>.*?<\/style>/gs, '')
+    .replace(/data-state="([^"]*)"/g, (all, id: string) =>
+      resultOf.has(id) ? `${all} data-result="${resultOf.get(id)}"` : all,
+    )
+  const {
+    svg: _svg,
+    problems: _problems,
+    tours: _tours,
+    machineClass: _class,
+    source: _source,
+    ...data
+  } = result
   const states = (svg.match(/data-state="/g) ?? []).length
   const rows = result.graph.transitions.map(t => {
     const guard = t.guard ? ` <code>[${esc(t.guard)}]</code>` : ''
@@ -85,6 +99,8 @@ export function page(dir: string, result: Analysis, bundle: string): string {
     UI: readFileSync(join(dir, 'ui.html'), 'utf8'),
     SVG: svg,
     TRANSITIONS: rows.join(''),
+    SCREENS: screens.map(screenRow).join(''),
+    RUN: runLine(run, result),
     CHANGELOG: log
       .map(
         r =>
@@ -101,6 +117,48 @@ export function page(dir: string, result: Analysis, bundle: string): string {
   return template.replace(/\{\{([A-Z_]+)\}\}/g, (all, key: string) => values[key] ?? all)
 }
 
+const pct = (ratio: number) => `${Math.round(ratio * 1000) / 10}%`
+
+const WORDS: Record<ScreenResult['result'], (s: ScreenResult) => string> = {
+  pass: s => `Matches, ${pct(s.ratio ?? 0)} of the pixels differ`,
+  fail: s => `Does not match: ${s.note ?? `${pct(s.ratio ?? 0)} of the pixels differ`}`,
+  reached: () => 'Reached, but no test compared the screen',
+  missing: () => 'Not reached: no test reached this state',
+  'not-run': () => 'Not run',
+}
+
+/** One row of the screens table: the state, its design and the result of the last run. */
+function screenRow(s: ScreenResult): string {
+  const design = s.ref
+    ? /^https:/i.test(s.ref)
+      ? `<a href="${esc(s.ref)}">${esc(s.ref)}</a>`
+      : `<a href="${esc(s.ref)}"><code>${esc(s.ref)}</code></a><div class="sd-thumb"><iframe src="${esc(s.ref)}" title="The design of ${esc(s.state)}" loading="lazy" tabindex="-1"></iframe></div>`
+    : s.why
+      ? `No screen: ${esc(s.why)}`
+      : 'No screen in design.ts'
+  return `<tr data-result="${s.result}">
+            <td><code>${esc(s.state)}</code></td><td class="sd-screen">${design}</td><td><span class="sd-result">${esc(WORDS[s.result](s))}</span></td></tr>`
+}
+
+/** The line above the screens table: the coverage of the last run, or how to add one. */
+function runLine(run: RunSummary | undefined, result: Analysis): string {
+  if (!run?.coverage)
+    return `<p>No test run yet. Build with <code>switchyard design build --run &lt;report.json&gt;</code>, from the Playwright JSON report of a run that keeps the design checks and the traces.</p>`
+  const { states, transitions, guards } = run.coverage
+  const missing = [
+    ...states.missing.map(s => `state not reached: ${s}`),
+    ...transitions.missing.map(t => `transition not taken: ${t}`),
+    ...guards.missing.map(g => `guard branch not run: ${g}`),
+  ]
+  const passed = run.screens.filter(s => s.result === 'pass').length
+  const compared = run.screens.filter(s => s.ref).length
+  return `<p class="sd-coverage">States <b>${states.covered} of ${states.total}</b> · Transitions <b>${transitions.covered} of ${transitions.total}</b> · Guard branches <b>${guards.covered} of ${guards.total}</b> · Screens that match <b>${passed} of ${compared}</b>, in ${esc(result.name)}</p>${
+    missing.length
+      ? `<ul class="sd-missing">${missing.map(m => `<li>${esc(m)}</li>`).join('')}</ul>`
+      : ''
+  }`
+}
+
 /** The page for the claude.ai host, which adds its own doctype and html element. */
 export const artifactCopy = (html: string): string =>
   html.replace(/^\s*<!doctype html>\s*<html[^>]*>\s*/i, '').replace(/<\/html>\s*$/i, '')
@@ -108,12 +166,13 @@ export const artifactCopy = (html: string): string =>
 /** Checks the design in `dir` and builds its page. A design with problems throws. */
 export async function buildDesign(
   dir: string,
-  options: AnalyzeOptions = {},
-): Promise<{ html: string; analysis: Analysis }> {
+  options: AnalyzeOptions & { run?: (analysis: Analysis) => RunSummary } = {},
+): Promise<{ html: string; analysis: Analysis; run?: RunSummary }> {
   dir = resolve(dir)
   const analysis = await analyzeDesign(dir, options)
   if (analysis.problems.length)
     throw new DesignError(analysis.problems.map(p => `- ${p}`).join('\n'))
+  const run = options.run?.(analysis)
   const bundle = await playerBundle(dir, options.legacy ?? false)
-  return { html: page(dir, analysis, bundle), analysis }
+  return { html: page(dir, analysis, bundle, run), analysis, ...(run ? { run } : {}) }
 }

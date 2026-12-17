@@ -671,6 +671,14 @@ import { SwitchyardAnnouncer } from 'my-app/switchyard/announcer'
           <a href="https://ember-workbench.dev/harnessed/">harnessed</a>.
           <a href="guide/#/testing">Testing →</a>
         </p>
+        <p>
+          The design page is the reference for the end-to-end tests. Each state has a screen. Each
+          test compares the real screen with it. The page then marks each state pass, fail or not
+          reached. It counts the states, transitions and guard branches that the tests took.
+        </p>
+        <pre><code class="language-bash">npx switchyard design gherkin docs/machines/order --subject 'order card'
+npx switchyard design build docs/machines/order --run test-results/report.json
+# States 19 of 19 · Transitions 24 of 26 · Guard branches 3 of 4 · Screens that match 17 of 17</code></pre>
       </section>
 
       <section id="packages">

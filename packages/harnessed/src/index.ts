@@ -1,6 +1,7 @@
 // Model-based tests: the machine is the model, a harness drives the real UI. Each path the
 // model can take becomes a test that fires its events through the harness and checks the UI
 // after every step. Runner-agnostic: register `name` and `run` with any runner harnessed supports.
+import { isString } from '@sindresorhus/is'
 import type { Machine } from '@switchyard-ts/core'
 import { shortestPaths, simplePaths, type ModelPath } from '@switchyard-ts/test'
 
@@ -14,7 +15,18 @@ export interface ModelTestOptions<M extends Machine<unknown>, H> {
   states: Record<string, (harness: H) => unknown>
   /** `shortest` (default): one path per state. `simple`: every path that revisits nothing. */
   paths?: 'shortest' | 'simple'
+  /**
+   * The design of each leaf state, as `screens` of `design.ts` gives it: a design ref, or
+   * `{ ui: false, why }` for a state with no screen of its own. With it, each leaf that a path
+   * reaches needs an entry, and each test compares the screen after the state check.
+   */
+  screens?: Record<string, Screen>
+  /** Compares the UI with the design at `ref`, for example `harness.should.matchDesign(ref)`. */
+  matchScreen?: (harness: H, ref: string, state: string) => unknown
 }
+
+/** The design of one state: a ref to a design page, or no screen and the reason. */
+export type Screen = string | { ui: false; why: string }
 
 /** One generated test: register `name` and `run` with the test runner. */
 export interface ModelTest<H> {
@@ -40,7 +52,19 @@ export function modelTests<M extends Machine<unknown>, H>(
     const start = options.machine()
     paths.unshift({ state: start.snapshot().configuration, steps: [] })
   }
+  const { screens, matchScreen } = options
+  if (screens && !matchScreen)
+    throw new Error('modelTests: screens needs matchScreen, the function that compares a screen')
+  const needScreens = (state: string[]) => {
+    for (const leaf of state)
+      if (screens && !screens[leaf])
+        throw new Error(
+          `modelTests: no screen for state "${leaf}": give a design ref, or { ui: false, why }`,
+        )
+  }
   for (const p of paths) {
+    needScreens(p.state)
+    for (const s of p.steps) needScreens(s.state)
     for (const s of p.steps)
       if (!options.events[s.event]) throw new Error(`modelTests: no driver for event "${s.event}"`)
     if (!options.states[key(p.state)])
@@ -57,6 +81,18 @@ export function modelTests<M extends Machine<unknown>, H>(
           throw new Error(`${after}, expected ${key(state)}: ${(error as Error).message}`, {
             cause: error,
           })
+        }
+        for (const leaf of state) {
+          const ref = screens?.[leaf]
+          if (!isString(ref)) continue
+          try {
+            await matchScreen!(harness, ref, leaf)
+          } catch (error) {
+            throw new Error(
+              `${after}, the screen of ${leaf} does not match ${ref}: ${(error as Error).message}`,
+              { cause: error },
+            )
+          }
         }
       }
       const start = options.machine().snapshot().configuration

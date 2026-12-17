@@ -211,6 +211,10 @@ function send(ev: string, args?: unknown[], origin = 'console'): void {
 // ------------------------------------------------------------------ the rendered UI
 /** Shows, hides and fills the ui.html elements from the machine's state. */
 function drawUi(on: Set<string>): void {
+  // For a browser test: the state of the machine on the UI, as `exposeMachine` of
+  // @switchyard-ts/test puts it on an app. A test reads it with `toBeInState`.
+  root.setAttribute('data-machine', data.name)
+  root.setAttribute('data-state', m.snapshot().configuration.join(' '))
   const any = (list: string) =>
     list
       .split(/[\s|]+/)

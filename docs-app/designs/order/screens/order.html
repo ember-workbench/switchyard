@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Order: the design of each state</title>
+    <!--
+      The design of each state of the Order machine: the UI of ui.html, in the state that the hash
+      names, with no machine. #order=placed&payment=declined&fulfilment=pending opens one
+      configuration. A test compares the screen of the app with it, region by region.
+    -->
+    <style>
+      :root {
+        --sd-sans: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        --sd-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --ui-ink: #0f172a;
+        --ui-muted: #64748b;
+        --ui-line: #cbd5e1;
+        --ui-surface: #ffffff;
+        --ui-sunk: #f8fafc;
+        --ui-accent: #4f46e5;
+        --ui-accent-soft: #e0e7ff;
+        --ui-on-accent: #ffffff;
+        --ui-danger: #b91c1c;
+        --ui-ok: #15803d;
+        --ui-radius: 10px;
+        --ui-radius-sm: 6px;
+        --ui-shadow: 0 8px 28px rgb(15 23 42 / 0.18);
+      }
+      body {
+        margin: 0;
+        padding: 24px;
+        background: var(--ui-sunk);
+        color: var(--ui-ink);
+        font: 14px/1.5 var(--sd-sans);
+      }
+      .sd-ui .sd-btn {
+        font: 600 13px/1 var(--sd-sans);
+        padding: 8px 14px;
+        border-radius: var(--ui-radius-sm);
+        border: 1px solid var(--ui-line);
+        background: var(--ui-surface);
+        color: var(--ui-ink);
+      }
+      .sd-ui .sd-btn.primary {
+        background: var(--ui-accent);
+        border-color: var(--ui-accent);
+        color: var(--ui-on-accent);
+      }
+      .sd-ui .sd-btn.small {
+        font-size: 12px;
+        padding: 5px 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="sd-ui" data-design-root>
+      <div class="or">
+        <header class="or-head" data-region="head">
+          <div>
+            <h3 class="or-title">Order A-1042</h3>
+            <p class="or-sub">Mara Lindqvist · 14 Harbour Lane, Port Elm</p>
+          </div>
+          <span class="or-badge" data-when="order.open">Basket</span>
+          <span class="or-badge or-accent" data-when="order.placed">Placed</span>
+          <span class="or-badge or-danger" data-when="order.cancelled">Cancelled</span>
+          <span class="or-badge or-ok" data-when="order.completed">Completed</span>
+        </header>
+
+        <div class="or-grid">
+          <div class="or-card" data-region="summary">
+            <h4>Summary</h4>
+            <table class="or-items">
+              <tbody>
+                <tr>
+                  <td>Enamel camp mug</td>
+                  <td class="or-qty">2</td>
+                  <td>$28.00</td>
+                </tr>
+                <tr>
+                  <td>Canvas tool roll</td>
+                  <td class="or-qty">1</td>
+                  <td>$42.00</td>
+                </tr>
+                <tr>
+                  <td>Brass pencil sharpener</td>
+                  <td class="or-qty">1</td>
+                  <td>$9.50</td>
+                </tr>
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colspan="2">Subtotal</td>
+                  <td>$79.50</td>
+                </tr>
+                <tr>
+                  <td colspan="2">Shipping</td>
+                  <td>$6.90</td>
+                </tr>
+                <tr class="or-total">
+                  <td colspan="2">Total</td>
+                  <td>$86.40</td>
+                </tr>
+              </tfoot>
+            </table>
+            <div class="or-actions">
+              <button
+                type="button"
+                class="sd-btn primary"
+                data-send="placeOrder"
+                data-when="order.open"
+              >
+                Place order
+              </button>
+              <details
+                class="or-confirm"
+                data-when="order.placed"
+                data-when-not="fulfilment.shipped"
+              >
+                <summary class="sd-btn">Cancel order</summary>
+                <div class="or-ask">
+                  <b>Cancel this order?</b>
+                  <span>We remove the hold from your card and the warehouse stops.</span>
+                  <button type="button" class="sd-btn primary small" data-send="cancelOrder">
+                    Yes, cancel the order
+                  </button>
+                </div>
+              </details>
+              <span class="or-hint" data-when="fulfilment.shipped">
+                The parcel left the warehouse. You cannot cancel the order now.
+              </span>
+              <span class="or-hint" data-when="order.cancelled">
+                This order is cancelled. The card paid nothing.
+              </span>
+              <span class="or-hint" data-when="order.completed"
+                >Thank you. The order is complete.</span
+              >
+            </div>
+          </div>
+
+          <div class="or-col">
+            <div class="or-card" data-region="payment">
+              <h4>
+                Payment
+                <span class="or-badge" data-when="payment.unpaid">Not paid</span>
+                <span class="or-badge or-accent" data-when="payment.authorizing">Authorizing…</span>
+                <span class="or-badge or-danger" data-when="payment.declined">Declined</span>
+                <span class="or-badge or-accent" data-when="payment.authorized">On hold</span>
+                <span class="or-badge or-ok" data-when="payment.captured">Paid</span>
+                <span class="or-badge or-accent" data-when="payment.refund.requested"
+                  >Refund in progress</span
+                >
+                <span class="or-badge or-ok" data-when="payment.refund.refunded">Refunded</span>
+                <span class="or-badge or-danger" data-when="payment.refund.failed"
+                  >Refund failed</span
+                >
+                <span class="or-badge" data-when="payment.voided">Hold removed</span>
+              </h4>
+              <p class="or-pay">
+                <span class="or-chip">Card</span> ending in 4417 ·
+                <b data-region="balance" data-mask>$86.40 on hold</b>
+              </p>
+              <p class="or-note" data-when="payment.authorizing">
+                We ask your bank for a hold of $86.40.
+              </p>
+              <p class="or-note" data-when="payment.authorized">
+                We take the money when the parcel leaves the warehouse.
+              </p>
+              <p class="or-note or-danger-text" data-when="payment.declined">
+                Your bank declined the card.
+                <button type="button" class="sd-btn small" data-send="retryPayment">
+                  Try the card again
+                </button>
+              </p>
+              <p class="or-note or-danger-text" data-when="payment.refund.failed">
+                The provider did not return the money. Try the refund again.
+              </p>
+              <p class="or-note" data-when="payment.refund.refunded">
+                $86.40 is on its way to the card.
+              </p>
+              <div class="or-staff">
+                <label><input type="checkbox" data-input="isStaff" /> Signed in as staff</label>
+                <details
+                  class="or-confirm or-end"
+                  data-when="payment.captured payment.refund.failed"
+                >
+                  <summary class="sd-btn small">Refund</summary>
+                  <div class="or-ask">
+                    <b>Refund $86.40?</b>
+                    <span>The provider returns the full amount to the card ending in 4417.</span>
+                    <button type="button" class="sd-btn primary small" data-send="startRefund">
+                      Yes, refund the payment
+                    </button>
+                  </div>
+                </details>
+              </div>
+            </div>
+
+            <div class="or-card" data-region="delivery">
+              <h4>Delivery</h4>
+              <ol class="or-steps">
+                <li data-step="pending">Waiting</li>
+                <li data-step="picking">Picking</li>
+                <li data-step="shipped">Shipped</li>
+                <li data-step="delivered">Delivered</li>
+              </ol>
+              <p class="or-note" data-when="fulfilment.pending">
+                The warehouse waits for the payment.
+              </p>
+              <p class="or-note" data-when="fulfilment.picking">The warehouse packs your items.</p>
+              <p class="or-note" data-when="fulfilment.shipped">
+                Parcel PE-58213-K is with the carrier.
+              </p>
+              <p class="or-note" data-when="fulfilment.delivered">The parcel arrived.</p>
+              <p class="or-note" data-when="fulfilment.returned">
+                The warehouse received the parcel again. Staff can refund the payment.
+              </p>
+              <p class="or-note" data-when="fulfilment.cancelled">
+                The warehouse stopped. The items are on the shelf again.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <style>
+        .or {
+          position: relative;
+          display: grid;
+          gap: 14px;
+          color: var(--ui-ink);
+        }
+        .or [hidden] {
+          display: none;
+        }
+        .or h3,
+        .or h4,
+        .or p {
+          margin: 0;
+        }
+        .or h4 {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          font-size: 13px;
+        }
+        .or-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+        }
+        .or-title {
+          font-size: 18px;
+        }
+        .or-sub,
+        .or-note,
+        .or-hint {
+          color: var(--ui-muted);
+          font-size: 13px;
+        }
+        .or-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+          gap: 14px;
+        }
+        .or-col {
+          display: grid;
+          gap: 14px;
+          align-content: start;
+        }
+        .or-card {
+          display: grid;
+          gap: 10px;
+          align-content: start;
+          padding: 14px;
+          background: var(--ui-surface);
+          border: 1px solid var(--ui-line);
+          border-radius: var(--ui-radius);
+        }
+        .or-badge {
+          padding: 2px 9px;
+          border: 1px solid var(--ui-line);
+          border-radius: 999px;
+          background: var(--ui-sunk);
+          color: var(--ui-muted);
+          font-size: 12px;
+          font-weight: 600;
+        }
+        .or-accent {
+          background: var(--ui-accent-soft);
+          border-color: var(--ui-accent);
+          color: var(--ui-ink);
+        }
+        .or-ok {
+          border-color: var(--ui-ok);
+          color: var(--ui-ok);
+        }
+        .or-danger {
+          border-color: var(--ui-danger);
+          color: var(--ui-danger);
+        }
+        .or-danger-text {
+          color: var(--ui-danger);
+        }
+        .or-items {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 13px;
+        }
+        .or-items td {
+          padding: 6px 0;
+          border-bottom: 1px solid var(--ui-line);
+        }
+        .or-items td:last-child {
+          text-align: right;
+          font-variant-numeric: tabular-nums;
+        }
+        .or-items tfoot td {
+          border: 0;
+          padding: 3px 0;
+          color: var(--ui-muted);
+        }
+        .or-items .or-total td {
+          padding-top: 8px;
+          color: var(--ui-ink);
+          font-weight: 700;
+          font-size: 15px;
+        }
+        .or-qty {
+          width: 3em;
+          text-align: center;
+          color: var(--ui-muted);
+        }
+        .or-qty::before {
+          content: '× ';
+        }
+        .or-actions {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 8px;
+        }
+        .or-pay {
+          font-size: 14px;
+        }
+        .or-chip {
+          padding: 1px 7px;
+          border-radius: var(--ui-radius-sm);
+          background: var(--ui-sunk);
+          border: 1px solid var(--ui-line);
+          font-size: 12px;
+        }
+        .or-staff {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          min-height: 28px;
+          padding-top: 10px;
+          border-top: 1px dashed var(--ui-line);
+          font-size: 13px;
+          color: var(--ui-muted);
+        }
+        .or-steps {
+          display: flex;
+          margin: 0;
+          padding: 0;
+          list-style: none;
+          font-size: 12px;
+          color: var(--ui-muted);
+        }
+        .or-steps li {
+          flex: 1;
+          padding-top: 18px;
+          position: relative;
+          text-align: center;
+        }
+        .or-steps li::before {
+          content: '';
+          position: absolute;
+          top: 5px;
+          left: -50%;
+          width: 100%;
+          height: 2px;
+          background: var(--ui-line);
+        }
+        .or-steps li:first-child::before {
+          display: none;
+        }
+        .or-steps li::after {
+          content: '';
+          position: absolute;
+          top: 0;
+          left: calc(50% - 6px);
+          width: 8px;
+          height: 8px;
+          border: 2px solid var(--ui-line);
+          border-radius: 50%;
+          background: var(--ui-surface);
+        }
+        .or-steps li[data-mark='done']::before,
+        .or-steps li[data-mark='now']::before {
+          background: var(--ui-accent);
+        }
+        .or-steps li[data-mark='done']::after {
+          border-color: var(--ui-accent);
+          background: var(--ui-accent);
+        }
+        .or-steps li[data-mark='now'] {
+          color: var(--ui-ink);
+          font-weight: 700;
+        }
+        .or-steps li[data-mark='now']::after {
+          border-color: var(--ui-accent);
+          box-shadow: 0 0 0 4px var(--ui-accent-soft);
+        }
+        .or-server {
+          display: grid;
+          gap: 8px;
+          padding: 12px 14px;
+          background: var(--ui-sunk);
+          border: 1px dashed var(--ui-line);
+          border-radius: var(--ui-radius);
+        }
+        .or-server h4 span {
+          font-weight: 400;
+          color: var(--ui-muted);
+        }
+        .or-row {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 6px;
+        }
+        .or-row .sd-btn {
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+        .or-who {
+          width: 120px;
+          font-size: 12px;
+          color: var(--ui-muted);
+        }
+        .or-confirm {
+          position: relative;
+        }
+        .or-confirm summary {
+          list-style: none;
+          cursor: pointer;
+        }
+        .or-confirm summary::-webkit-details-marker {
+          display: none;
+        }
+        .or-ask {
+          position: absolute;
+          z-index: 2;
+          top: calc(100% + 6px);
+          left: 0;
+          display: grid;
+          gap: 8px;
+          justify-items: start;
+          width: 260px;
+          padding: 12px;
+          color: var(--ui-ink);
+          font-size: 13px;
+          background: var(--ui-surface);
+          border: 1px solid var(--ui-line);
+          border-radius: var(--ui-radius);
+          box-shadow: var(--ui-shadow);
+        }
+        .or-ask span {
+          color: var(--ui-muted);
+        }
+        .or-end .or-ask {
+          left: auto;
+          right: 0;
+        }
+      </style>
+    </div>
+    <script>
+      // The state from the hash: each region and its value. The start state of each region is the default.
+      const start = { order: 'open', payment: 'unpaid', fulfilment: 'pending' }
+      const hash = Object.fromEntries(new URLSearchParams(location.hash.slice(1)))
+      const leaves = Object.entries({ ...start, ...hash }).map(
+        ([region, value]) => `${region}.${value}`,
+      )
+      const on = path => leaves.some(l => l === path || l.startsWith(`${path}.`))
+      for (const el of document.querySelectorAll('[data-when], [data-when-not]')) {
+        const when = el.getAttribute('data-when')
+        const not = el.getAttribute('data-when-not')
+        const shown = (!when || when.split(' ').some(on)) && !(not && not.split(' ').some(on))
+        el.hidden = !shown
+      }
+    </script>
+  </body>
+</html>

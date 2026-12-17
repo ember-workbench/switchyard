@@ -2,7 +2,10 @@ import { after, history, Machine, State, transition } from '@switchyard-ts/core'
 import { describe, expect, it, vi } from 'vitest'
 import {
   coverage,
+  exposeMachine,
   matchers,
+  recordTrace,
+  TRACES,
   setupMachineAssertions,
   type SwitchyardMatchers,
   shortestPaths,
@@ -130,6 +133,84 @@ describe('coverage', () => {
       'loading -> timedOut: after 1000ms / timeout',
     )
     Fetch.clock = undefined
+  })
+})
+
+describe('coverage of guards', () => {
+  it('counts the branch that a guard allows and the branch that it blocks', () => {
+    const cov = coverage(Fetch)
+    const m = new Fetch()
+    cov.track(m)
+    m.fetch()
+    m.reject()
+    m.retry() // hasRetriesLeft: allowed
+    expect(cov.report().guards).toEqual({
+      covered: 1,
+      total: 2,
+      missing: ['failed -> loading.$history: retry [hasRetriesLeft] (blocked)'],
+    })
+    m.reject()
+    m.retry() // no retries left: blocked
+    const report = cov.report()
+    expect(report.guards).toEqual({ covered: 2, total: 2, missing: [] })
+    expect(String(report)).toMatch(/guards 2\/2/)
+  })
+
+  it('reports an allowed branch that no run took', () => {
+    const cov = coverage(Fetch)
+    cov.track(new Fetch())
+    expect(cov.report().guards.missing).toEqual([
+      'failed -> loading.$history: retry [hasRetriesLeft] (allowed)',
+      'failed -> loading.$history: retry [hasRetriesLeft] (blocked)',
+    ])
+  })
+})
+
+describe('traces', () => {
+  it('gives the same report from a trace as from a tracked machine', () => {
+    const m = new Fetch()
+    const { trace, stop } = recordTrace(m, 'fetch')
+    m.fetch()
+    m.reject()
+    m.retry()
+    stop()
+    const fromTrace = coverage(Fetch)
+    fromTrace.add(JSON.parse(JSON.stringify(trace)))
+    const tracked = coverage(Fetch)
+    const again = new Fetch()
+    tracked.track(again)
+    again.fetch()
+    again.reject()
+    again.retry()
+    expect(fromTrace.report().states).toEqual(tracked.report().states)
+    expect(fromTrace.report().transitions).toEqual(tracked.report().transitions)
+    expect(fromTrace.report().guards).toEqual(tracked.report().guards)
+  })
+
+  it('ignores a trace of another machine', () => {
+    const cov = coverage(Fetch)
+    const m = new Fetch()
+    const { trace } = recordTrace(m, 'other')
+    m.fetch()
+    cov.add({ ...trace, machine: 'Upload' })
+    expect(cov.report().states.covered).toBe(0)
+  })
+})
+
+describe('exposeMachine', () => {
+  it('puts the name and the state on an element, and keeps the trace on globalThis', () => {
+    const attrs: Record<string, string> = {}
+    const element = { setAttribute: (k: string, v: string) => void (attrs[k] = v) }
+    const m = new Fetch()
+    const stop = exposeMachine(m, { name: 'fetch', element })
+    expect(attrs).toEqual({ 'data-machine': 'fetch', 'data-state': 'idle' })
+    m.fetch()
+    expect(attrs['data-state']).toBe('loading.first')
+    const traces = (globalThis as Record<string, unknown>)[TRACES] as { machine: string }[]
+    expect(traces.at(-1)).toMatchObject({ machine: 'Fetch', name: 'fetch' })
+    stop()
+    m.reject()
+    expect(attrs['data-state']).toBe('loading.first')
   })
 })
 

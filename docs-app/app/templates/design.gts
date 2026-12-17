@@ -106,6 +106,28 @@ npx switchyard design build docs/machines/checkout   # writes machine.html</code
     <code>--legacy</code>.
   </p>
 
+  <h2>Screens: the reference for the tests</h2>
+  <p>
+    The design page is the reference for the end-to-end tests. Give each leaf state a screen in
+    <code>screens</code> in <code>design.ts</code>. A screen is a standalone HTML page with
+    <code>data-design-root</code> and a <code>data-region</code> on each part that a test compares.
+    A state with no UI change has <code>&lbrace; ui: false, why &rbrace;</code>.
+  </p>
+  <pre><code class="language-typescript">screens: &lbrace;
+  'payment.unpaid': 'screens/order.html#payment=unpaid',
+  'payment.declined': 'screens/order.html#payment=declined',
+&rbrace;,</code></pre>
+  <p>
+    <code>check</code> fails for a leaf with no screen. <code>design gherkin</code> writes a scenario
+    for each walkthrough. Each step checks the state and compares the screen with its design.
+    <code>build --run</code> reads a Playwright JSON report and marks each state on the page.
+  </p>
+  <pre><code class="language-bash">npx switchyard design gherkin docs/machines/order --subject 'order card' --out e2e/order.feature
+npx switchyard design build docs/machines/order --run test-results/report.json
+# for example: screens: 17 match, 0 fail, 2 not reached
+# States 19 of 19 · Transitions 24 of 26 · Guard branches 3 of 4 · Screens that match 17 of 17</code></pre>
+  <p>See <a href="#/testing">Testing</a> for the app side.</p>
+
   <h2>The rule</h2>
   <p>
     <code>npx switchyard-skills</code> also writes

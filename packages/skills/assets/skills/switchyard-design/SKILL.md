@@ -28,6 +28,7 @@ links) and these sections:
 | **Try it**                  | The walkthroughs, with each expectation marked pass or fail, and the rendered UI. **State now** shows each region and the `watch` values. **Actions** shows what the app does for each emit and action; each one flashes when it runs. A hover on a control lights its transitions.                                                                                                                 |
 | **Machine**                 | The event console (a dashed event does nothing now) and the views. **Chart** is live: the states on now, the last transitions, a note for each state. **XML (SCXML)** is live too: the states on now and the last transitions are marked, and the reasons are comments. The other tabs show the machine as each target: **Class**, **xstate**, **Mermaid**, **Drizzle**, **Prisma** and **Server**. |
 | **Log**                     | Each event, the transitions it took and why, the changes, and the actions it ran.                                                                                                                                                                                                                                                                                                                   |
+| **Screens and tests**       | One row for each leaf state: its design screen, a preview, and the result of the last test run. The coverage line counts states, transitions, guard branches and screens that match.                                                                                                                                                                                                                |
 | **Transitions and reasons** | A table of every transition with its reason.                                                                                                                                                                                                                                                                                                                                                        |
 | **Changelog**               | From `changelog` in `design.ts`.                                                                                                                                                                                                                                                                                                                                                                    |
 
@@ -110,7 +111,29 @@ Follow these patterns:
   say. `ui.html` cannot contain a script.
 - Use short, plain sentences, and use the real words of the product in the UI.
 
-### 7. Check, build and look
+### 7. Map each state to a screen
+
+The design page is the reference for the end-to-end tests. Give each leaf state a screen in
+`screens` in `design.ts`:
+
+```ts
+screens: {
+  'payment.unpaid': 'screens/order.html#payment=unpaid',
+  'payment.declined': 'screens/order.html#payment=declined',
+  'fulfilment.syncing': { ui: false, why: 'The server holds this state. The screen does not change.' },
+},
+```
+
+- A screen is a standalone HTML page next to `design.ts`. Give its root `data-design-root`, and
+  give each part that a test compares `data-region="<name>"`. Give a part that changes each run,
+  such as a date, `data-mask`.
+- The hash picks the state. One page can show each state.
+- A state with no UI change has `{ ui: false, why }`. Write the reason.
+
+`check` fails for a leaf with no entry, an entry that names no state, a `ui: false` with no
+`why`, and a ref that is not a file.
+
+### 8. Check, build and look
 
 ```bash
 npx switchyard design check <folder>
@@ -126,7 +149,30 @@ not read back to the same states and transitions, and a delayed transition or an
 Open `<folder>/machine.html` in a browser. Run each walkthrough, use the rendered UI one time,
 open the XML tab and each target tab, and look at the two themes.
 
-### 8. Publish
+### 9. Test against the design
+
+Turn the tours into Gherkin scenarios for the end-to-end tests:
+
+```bash
+npx switchyard design gherkin <folder> --subject 'order card' --out e2e/features/order.feature
+```
+
+Each step checks the state, `the "order card" is in the state "..."`, and the screen,
+`the "order card" matches the design "..."`. The steps come from `@harnessed-ts/playwright/design`.
+
+In the app, call `exposeMachine(machine, { name: 'payment', element })` from
+`@switchyard-ts/test`. It sets `data-machine` and `data-state` on the element, and it records a
+trace for the coverage. Run Playwright with the `json` reporter, then build with the report:
+
+```bash
+npx switchyard design build <folder> --run test-results/report.json
+```
+
+The **Screens and tests** section then shows each state as pass, fail, reached, missing or not
+run. The chart marks each state the same way. A state that the tests did not reach, or a guard
+branch that no test took, is a gap: write a scenario for it.
+
+### 10. Publish
 
 The page contains `machine.ts` word for word, and all the code that `machine.ts` and `design.ts`
 import. Before you publish, make sure that these files import no app code with a secret, and
