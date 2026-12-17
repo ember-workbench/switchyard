@@ -137,7 +137,8 @@ function transitionOf(doc: Doc, t: XmlNode): [string | undefined, TransitionConf
   ]
 }
 
-function firstChildKey(doc: Doc, n: XmlNode, list: string | undefined, where: string) {
+function firstChildKey(doc: Doc, at: { node: XmlNode; list: string | undefined; where: string }) {
+  const { node: n, list, where } = at
   if (!list) return undefined
   const parts = list.split(/\s+/)
   const child = stateChildren(n).find(c => doc.ids.get(c) === parts[0])
@@ -158,6 +159,7 @@ function historyState(doc: Doc, n: XmlNode): StateConfig {
 
 /** What `buildState` collects from the children of one state. */
 interface Parts {
+  node: XmlNode
   out: StateConfig
   states: Record<string, StateConfig>
   initial: string | undefined
@@ -174,29 +176,29 @@ function addTransition(doc: Doc, parts: Parts, c: XmlNode) {
   on[event] = [...[on[event] ?? []].flat(), t]
 }
 
-function addInitial(doc: Doc, n: XmlNode, parts: Parts, c: XmlNode): void {
+function addInitial(doc: Doc, parts: Parts, c: XmlNode): void {
+  const n = parts.node
   const t = childrenOf(c).find(x => tagOf(x) === 'transition')
   if (t && childrenOf(t).length) throw new Error('Executable content in <initial> is not supported')
-  parts.initial = firstChildKey(
-    doc,
-    n,
-    t && attrsOf(t)['target'],
-    `<initial> of "${doc.ids.get(n)}"`,
-  )
+  parts.initial = firstChildKey(doc, {
+    node: n,
+    list: t && attrsOf(t)['target'],
+    where: `<initial> of "${doc.ids.get(n)}"`,
+  })
 }
 
-type ChildHandler = (doc: Doc, n: XmlNode, parts: Parts, c: XmlNode) => void
+type ChildHandler = (doc: Doc, parts: Parts, c: XmlNode) => void
 const addActions = (key: 'entry' | 'exit'): ChildHandler => {
-  return (doc, _n, { out }, c) => void (out[key] ??= []).push(...executableOf(doc, c))
+  return (doc, { out }, c) => void (out[key] ??= []).push(...executableOf(doc, c))
 }
 const CHILD_HANDLERS = new Map<string, ChildHandler>([
-  ['transition', (doc, _n, parts, c) => addTransition(doc, parts, c)],
+  ['transition', (doc, parts, c) => addTransition(doc, parts, c)],
   ['onentry', addActions('entry')],
   ['onexit', addActions('exit')],
   ['initial', addInitial],
 ])
 
-function addChild(doc: Doc, n: XmlNode, parts: Parts, c: XmlNode) {
+function addChild(doc: Doc, parts: Parts, c: XmlNode) {
   const ctag = tagOf(c)!
   if (STATES.has(ctag)) {
     parts.states[lastKey(doc.pathOf.get(doc.ids.get(c)!)!)] = buildState(doc, c)
@@ -204,7 +206,7 @@ function addChild(doc: Doc, n: XmlNode, parts: Parts, c: XmlNode) {
   }
   const handler = CHILD_HANDLERS.get(ctag)
   if (!handler) throw new Error(`<${ctag}> is not supported`)
-  handler(doc, n, parts, c)
+  handler(doc, parts, c)
 }
 
 function buildState(doc: Doc, n: XmlNode): StateConfig {
@@ -213,14 +215,13 @@ function buildState(doc: Doc, n: XmlNode): StateConfig {
   const out: StateConfig = {}
   if (tag === 'parallel') out.type = 'parallel'
   if (tag === 'final') out.type = 'final'
-  const initial = firstChildKey(
-    doc,
-    n,
-    attrsOf(n)['initial'],
-    `<${tag} id="${doc.ids.get(n) ?? ''}">`,
-  )
-  const parts: Parts = { out, states: {}, initial }
-  for (const c of childrenOf(n)) addChild(doc, n, parts, c)
+  const initial = firstChildKey(doc, {
+    node: n,
+    list: attrsOf(n)['initial'],
+    where: `<${tag} id="${doc.ids.get(n) ?? ''}">`,
+  })
+  const parts: Parts = { node: n, out, states: {}, initial }
+  for (const c of childrenOf(n)) addChild(doc, parts, c)
   if (Object.keys(parts.states).length) out.states = parts.states
   if (parts.initial) out.initial = parts.initial
   return out
