@@ -46,7 +46,7 @@ yet held to the doc-comment rule (its `typedoc.json` turns `notDocumented` off) 
 exports are documented.
 
 The plan is a skillsaw page in `docs/prd/`, with the knowledge base `docs/index.html` (see "Plans
-and decisions" in CLAUDE.md). `pages.yml` writes them as one bundle into `docs/` of the site, with
+and decisions" in AGENTS.md). `pages.yml` writes them as one bundle into `docs/` of the site, with
 `skillsaw publish tree`. The knowledge base is at https://ember-workbench.dev/switchyard/docs/index.html,
 and an old page address opens the page in its viewer.
 
