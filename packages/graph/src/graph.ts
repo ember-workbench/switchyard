@@ -77,19 +77,21 @@ function transitionOf(id: string, event: string, t: TransitionConfig): GraphTran
   }
 }
 
+const delayEvent = (ms: string) => (/^\d+$/.test(ms) ? `after ${ms}ms` : `after ${ms}`)
+
 /** The transitions a state config declares, in document order: `on`, `always`, `after`, invokes. */
 function transitionsOf(cfg: StateConfig, id: string, invokeIds: string[]): GraphTransition[] {
-  const out: GraphTransition[] = []
-  const add = (event: string, t: TransitionConfig) => out.push(transitionOf(id, event, t))
-  for (const [event, ts] of Object.entries(cfg.on ?? {})) for (const t of [ts].flat()) add(event, t)
-  for (const t of cfg.always ?? []) add('always', t)
+  const events: [string, TransitionConfig][] = []
+  for (const [event, ts] of Object.entries(cfg.on ?? {}))
+    for (const t of [ts].flat()) events.push([event, t])
+  for (const t of cfg.always ?? []) events.push(['always', t])
   for (const [ms, ts] of Object.entries(cfg.after ?? {}))
-    for (const t of [ts].flat()) add(/^\d+$/.test(ms) ? `after ${ms}ms` : `after ${ms}`, t)
+    for (const t of [ts].flat()) events.push([delayEvent(ms), t])
   ;(cfg.invoke ?? []).forEach((inv, i) => {
-    if (inv.onDone) add(`done: ${invokeIds[i]}`, inv.onDone)
-    if (inv.onError) add(`error: ${invokeIds[i]}`, inv.onError)
+    if (inv.onDone) events.push([`done: ${invokeIds[i]}`, inv.onDone])
+    if (inv.onError) events.push([`error: ${invokeIds[i]}`, inv.onError])
   })
-  return out
+  return events.map(([event, t]) => transitionOf(id, event, t))
 }
 
 function walk(
