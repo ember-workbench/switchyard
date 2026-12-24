@@ -113,6 +113,37 @@ describe('modelTests', () => {
     )
   })
 
+  it('names the start state when its check fails', async () => {
+    const states = { ...model.states, idle: shows('ready') }
+    const [idle] = modelTests({ ...model, states })
+    await expect(idle!.run(harness())).rejects.toThrow(
+      /^at the start, expected idle: .*to equal "ready"/,
+    )
+  })
+
+  it('shows a thrown value that is not an Error', async () => {
+    const failing = (value: unknown) =>
+      modelTests({
+        ...model,
+        states: {
+          ...model.states,
+          idle: () => {
+            throw value
+          },
+        },
+      })[0]!.run(harness())
+    await expect(failing('no status line')).rejects.toThrow(
+      /^at the start, expected idle: no status line$/,
+    )
+    await expect(failing(null)).rejects.toThrow(/^at the start, expected idle: null$/)
+  })
+
+  it('simple paths start with a test of the start state', async () => {
+    const [start] = modelTests({ ...model, paths: 'simple' })
+    expect(start).toMatchObject({ name: 'idle', path: { state: ['idle'], steps: [] } })
+    await start!.run(harness())
+  })
+
   it('requires a driver for every event and a check for every state reached', () => {
     const { resolve: _r, ...events } = model.events
     expect(() => modelTests({ ...model, events })).toThrow(/no driver for event "resolve"/)
@@ -154,6 +185,17 @@ describe('modelTests with screens', () => {
       tests.find(t => t.name === 'fetch → reject → failed')!.run(harness()),
     ).rejects.toThrow(
       /after fetch → reject, the screen of failed does not match ui.html#s=failed: region "retry" moved 14 px right/,
+    )
+  })
+
+  it('shows a value that is not an Error from matchScreen', async () => {
+    const [idle] = modelTests({
+      ...model,
+      screens,
+      matchScreen: () => Promise.reject('no design page'),
+    })
+    await expect(idle!.run(harness())).rejects.toThrow(
+      /^at the start, the screen of idle does not match ui.html#s=idle: no design page$/,
     )
   })
 

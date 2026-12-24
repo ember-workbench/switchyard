@@ -38,6 +38,64 @@ export interface ModelTest<H> {
 
 const key = (state: string[]) => state.join(' ')
 
+/** The text of a thrown value. A check can throw a value that is not an Error. */
+const messageOf = (error: unknown) =>
+  (error as { message?: unknown } | null | undefined)?.message ?? String(error)
+
+function pathsOf<M extends Machine<unknown>>(
+  machine: () => M,
+  kind: 'shortest' | 'simple' | undefined,
+): ModelPath[] {
+  if (kind !== 'simple') return shortestPaths(machine)
+  const paths = [...simplePaths(machine)]
+  // Simple paths start after the first event; the start state is a test of its own.
+  const start = machine()
+  return [{ state: start.snapshot().configuration, steps: [] }, ...paths]
+}
+
+function assertScreens(screens: Record<string, Screen> | undefined, state: string[]) {
+  if (!screens) return
+  for (const leaf of state)
+    if (!screens[leaf])
+      throw new Error(
+        `modelTests: no screen for state "${leaf}": give a design ref, or { ui: false, why }`,
+      )
+}
+
+/** Throws for the first event with no driver, state with no check, or leaf with no screen. */
+function assertCovered<M extends Machine<unknown>, H>(
+  options: ModelTestOptions<M, H>,
+  path: ModelPath,
+) {
+  assertScreens(options.screens, path.state)
+  for (const s of path.steps) assertScreens(options.screens, s.state)
+  for (const s of path.steps)
+    if (!options.events[s.event]) throw new Error(`modelTests: no driver for event "${s.event}"`)
+  if (!options.states[key(path.state)])
+    throw new Error(`modelTests: no check for state "${key(path.state)}"`)
+}
+
+/** Compares the screen of each leaf in `state` that has a design ref. */
+async function checkScreens<H>(
+  { screens, matchScreen }: Pick<ModelTestOptions<Machine<unknown>, H>, 'screens' | 'matchScreen'>,
+  harness: H,
+  state: string[],
+  after: string,
+) {
+  for (const leaf of state) {
+    const ref = screens?.[leaf]
+    if (!isString(ref)) continue
+    try {
+      await matchScreen!(harness, ref, leaf)
+    } catch (error) {
+      throw new Error(
+        `${after}, the screen of ${leaf} does not match ${ref}: ${messageOf(error)}`,
+        { cause: error },
+      )
+    }
+  }
+}
+
 /**
  * One test per path through the model machine. Throws up front if an event on any path has no
  * driver in `events`, or a state it reaches has no check in `states`.
@@ -45,67 +103,32 @@ const key = (state: string[]) => state.join(' ')
 export function modelTests<M extends Machine<unknown>, H>(
   options: ModelTestOptions<M, H>,
 ): ModelTest<H>[] {
-  const paths =
-    options.paths === 'simple' ? [...simplePaths(options.machine)] : shortestPaths(options.machine)
-  if (options.paths === 'simple') {
-    // Simple paths start after the first event; the start state is a test of its own.
-    const start = options.machine()
-    paths.unshift({ state: start.snapshot().configuration, steps: [] })
-  }
+  const paths = pathsOf(options.machine, options.paths)
   const { screens, matchScreen } = options
   if (screens && !matchScreen)
     throw new Error('modelTests: screens needs matchScreen, the function that compares a screen')
-  const needScreens = (state: string[]) => {
-    for (const leaf of state)
-      if (screens && !screens[leaf])
-        throw new Error(
-          `modelTests: no screen for state "${leaf}": give a design ref, or { ui: false, why }`,
-        )
+  for (const path of paths) assertCovered(options, path)
+
+  const check = async (harness: H, state: string[], after: string) => {
+    try {
+      await options.states[key(state)]!(harness)
+    } catch (error) {
+      throw new Error(`${after}, expected ${key(state)}: ${messageOf(error)}`, { cause: error })
+    }
+    await checkScreens({ screens, matchScreen }, harness, state, after)
   }
-  for (const p of paths) {
-    needScreens(p.state)
-    for (const s of p.steps) needScreens(s.state)
-    for (const s of p.steps)
-      if (!options.events[s.event]) throw new Error(`modelTests: no driver for event "${s.event}"`)
-    if (!options.states[key(p.state)])
-      throw new Error(`modelTests: no check for state "${key(p.state)}"`)
-  }
+
   return paths.map(path => ({
     name: [...path.steps.map(s => s.event), key(path.state)].join(' → '),
     path,
     async run(harness: H) {
-      const check = async (state: string[], after: string) => {
-        try {
-          await options.states[key(state)]!(harness)
-        } catch (error) {
-          throw new Error(`${after}, expected ${key(state)}: ${(error as Error).message}`, {
-            cause: error,
-          })
-        }
-        for (const leaf of state) {
-          const ref = screens?.[leaf]
-          if (!isString(ref)) continue
-          try {
-            await matchScreen!(harness, ref, leaf)
-          } catch (error) {
-            throw new Error(
-              `${after}, the screen of ${leaf} does not match ${ref}: ${(error as Error).message}`,
-              { cause: error },
-            )
-          }
-        }
-      }
       const start = options.machine().snapshot().configuration
-      await check(start, 'at the start')
-      for (const [i, step] of path.steps.entries()) {
+      await check(harness, start, 'at the start')
+      const events: string[] = []
+      for (const step of path.steps) {
         await options.events[step.event]!(harness, ...step.args)
-        await check(
-          step.state,
-          `after ${path.steps
-            .slice(0, i + 1)
-            .map(s => s.event)
-            .join(' → ')}`,
-        )
+        events.push(step.event)
+        await check(harness, step.state, `after ${events.join(' → ')}`)
       }
     },
   }))
