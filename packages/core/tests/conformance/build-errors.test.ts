@@ -21,6 +21,10 @@ describe('building a machine', () => {
     )
   })
 
+  it('rejects a machine with no states', () => {
+    expect(build({})).toThrow('State "(root)" has no initial state "undefined"')
+  })
+
   it('rejects a transition to a state that does not exist', () => {
     expect(build({ states: { a: { on: { go: { target: 'nope' } } } } })).toThrow(
       'State "a" targets unknown state "nope"',

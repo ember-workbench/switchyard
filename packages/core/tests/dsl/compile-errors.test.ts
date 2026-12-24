@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   after,
+  history,
   Machine,
   or,
   region,
@@ -39,6 +40,26 @@ describe('compile errors', () => {
       nothing() {}
     }
     expect(() => Bad.toConfig()).toThrow(/^Bad: "lfet" is not one of its regions$/)
+  })
+
+  it('puts a transition with no `from` on the region of its history target', () => {
+    class Room extends State<Lamp> {
+      declare private readonly brand: never
+      static Light = Room.of('light', { children: Lamp, history: 'shallow' })
+      static Dark = Room.of('dark')
+    }
+    class House extends Machine<{ room: Room; door: Door }> {
+      @region(Room) accessor room!: Room
+      @region(Door) accessor door!: Door
+
+      @transition({ to: history(Room.Light) })
+      relight() {}
+    }
+    const config = House.toConfig()
+    expect(config.on).toBeUndefined()
+    expect(config.states!['room']!.on!['relight']).toMatchObject([
+      { target: 'room.light.$history' },
+    ])
   })
 
   it('names the root enum when two enums are not nested', () => {
