@@ -238,3 +238,47 @@ describe('named delays', () => {
     expect(g.transitions[0]!.label).toBe('after greenFor')
   })
 })
+
+describe('ids in the text formats', () => {
+  it('keep two states apart when their paths differ only in a sign', () => {
+    const g = toGraph({
+      states: {
+        a: { states: { b: {} } },
+        a_b: { on: { go: { target: 'a.b' } } },
+        状态: {},
+        开始: {},
+      },
+    })
+    expect(toMermaid(g)).toContain('state "b" as a_b\n')
+    expect(toMermaid(g)).toContain('state "a_b" as a_b_2\n')
+    expect(toMermaid(g)).toContain('  a_b_2 --> a_b : go')
+    expect(toMermaid(g)).toContain('state "状态" as __\n')
+    expect(toMermaid(g)).toContain('state "开始" as ___2\n')
+    expect(toDot(g)).toContain('  a_b_2 -> a_b [label="go"];')
+  })
+
+  it('keep a region named root apart from the parallel root', () => {
+    const g = toGraph({ type: 'parallel', states: { root: { states: { on: {} } } } }, 'Panel')
+    expect(toMermaid(g)).toContain('state "Panel" as root {')
+    expect(toMermaid(g)).toContain('state "root" as root_2 {')
+  })
+
+  it('quote a DOT keyword and an id that starts with a digit', () => {
+    const g = toGraph({
+      states: { node: { on: { go: { target: '2nd' } } }, '2nd': { states: { in: {} } } },
+    })
+    const dot = toDot(g)
+    expect(dot).toContain('  __start -> "node";')
+    expect(dot).toContain('  "node" [label="node"];')
+    expect(dot).toContain('  "2nd" [shape=point, style=invis];')
+    expect(dot).toContain('  "2nd__start" -> "2nd_in";')
+    expect(dot).toContain('  "node" -> "2nd" [label="go", lhead=cluster_2nd];')
+  })
+
+  it('keep two actors apart in the topology', () => {
+    const child = (id: string) => ({ id, machine: 'FileUpload', configuration: [], children: [] })
+    const text = topologyToMermaid({ ...child('(root)'), children: [child('a.b'), child('a-b')] })
+    expect(text).toContain('  actor --> actor_a_b\n')
+    expect(text).toContain('  actor --> actor_a_b_2\n')
+  })
+})
