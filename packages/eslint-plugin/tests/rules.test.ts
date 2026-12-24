@@ -60,6 +60,8 @@ tester.run('no-unknown-guard', plugin.rules['no-unknown-guard'], {
     }`,
     // A subclass of another machine may inherit the getter: not checked.
     `class Strict extends Fetch { @transition({ guard: 'inherited' }) go() {} }`,
+    // A `guard` outside a decorator is not a guard of the machine.
+    `class Fetch extends Machine { @onEntry(FetchState.Idle) open() { routes.add({ guard: 'admin' }) } }`,
   ],
   invalid: [
     {

@@ -156,8 +156,10 @@ const noUnknownGuard: Rule.RuleModule = {
           )
             for (const arg of value['arguments'] as N[]) check(arg)
         }
-        walk(c, n => {
-          if (n.type === 'Property' && name(n['key']) === 'guard') check(node(n['value']))
+        walk(c, (n, ancestors) => {
+          if (n.type !== 'Property' || name(n['key']) !== 'guard') return
+          // A `guard` in the body of a method belongs to some other object.
+          if (ancestors.some(a => a.type === 'Decorator')) check(node(n['value']))
         })
       },
     }
