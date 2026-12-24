@@ -167,6 +167,20 @@ describe('screens', () => {
     expect(await problems()).toContain('screens["save.failed"]: ui/failed.html is not a file')
   })
 
+  it('accepts an https ref, and refuses a path from the root of the host', async () => {
+    edit(
+      'design.ts',
+      '  watch: {',
+      SCREENS.replace("'ui.html#save=idle'", "'https://example.test/idle.html'").replace(
+        "'ui.html#save=failed'",
+        "'/failed.html'",
+      ),
+    )
+    expect(await problems()).toBe(
+      'screens["save.failed"]: "/failed.html" must be a relative path or an https URL',
+    )
+  })
+
   it('needs no screens: a design without them checks as before', async () => {
     expect(await problems()).toBe('')
   })

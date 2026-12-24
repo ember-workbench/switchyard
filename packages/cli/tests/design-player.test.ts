@@ -191,6 +191,56 @@ describe('the page of a design', () => {
     expect(inner).toMatch(/^submit\(\)ui ?save.idle → save.saving/)
   })
 
+  it('makes a select for an input with options, and hides a part with data-when-not', async () => {
+    edit(
+      'design.ts',
+      "canEdit: { label: 'Can edit', value: true },",
+      `canEdit: { label: 'Can edit', value: true },
+      plan: { label: 'Plan', value: 'pro', options: { free: 'Free', pro: 'Pro' }, sends: 'submit' },`,
+    )
+    edit('ui.html', '<label>Name', '<i data-when-not="save.saving">Rest</i><label>Name')
+    const page = await open()
+    expect(page.text('#inputs label')).toEqual(['Can edit', 'Plan FreePro'])
+    expect(page.has('#inputs[hidden]')).toBe(false)
+    expect(page.has('i[data-when-not][hidden]')).toBe(false)
+    page.change('[data-input=plan]', false)
+    expect(page.state()).toBe('save.saving')
+    expect(page.log()[0]).toContain('submit()input')
+    expect(page.has('i[data-when-not][hidden]')).toBe(true)
+    expect(page.has('#log-list .act')).toBe(true)
+    page.click('.ev[data-ev=saved]')
+    expect(page.has('#log-list .entry:first-child .act')).toBe(false)
+  })
+
+  it('keeps the strip hidden when ui.html has the control of each input', async () => {
+    edit('ui.html', '<label>Name', '<input type="checkbox" data-input="canEdit"><label>Name')
+    const page = await open()
+    expect(page.has('#inputs[hidden]')).toBe(true)
+    page.change('[data-ui] [data-input=canEdit]', false)
+    expect(page.has('.ev[data-ev=submit].cannot')).toBe(true)
+  })
+
+  it('logs an eventless transition in the event before it, with its reason', async () => {
+    edit('machine.ts', 'import { Machine,', 'import { always, Machine,')
+    edit(
+      'machine.ts',
+      '  // Emitted events.',
+      `  /** The error goes away. */
+  @always({ from: Save.Failed, to: Save.Idle })
+  clear() {}
+
+  // Emitted events.`,
+    )
+    edit('design.ts', "expect: { save: 'failed' }", "expect: { save: 'idle' }")
+    const page = await open()
+    page.click('.ev[data-ev=submit]')
+    page.click('.ev[data-ev=failed]')
+    expect(page.text('#log-list .entry:first-child ul:not(.act) li')).toEqual([
+      expect.stringMatching(/^save.saving → save.failed The save failed/),
+      'save.failed → save.idle The error goes away.',
+    ])
+  })
+
   it('names the machine in the check of a tour when it has no regions', async () => {
     edit('machine.ts', 'Machine<{ save: Save }>', 'Machine<Save>')
     edit('machine.ts', '  @region(Save) accessor save!: Save\n', '')

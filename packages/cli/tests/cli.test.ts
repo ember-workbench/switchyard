@@ -105,6 +105,14 @@ describe('switchyard', () => {
     expect(fromScxml).toContain('export class Door extends Machine<DoorState>')
   })
 
+  it('shows the usage: 0 for --help, 1 for a command with no file', async () => {
+    const usage = expect.stringMatching(/^Usage: switchyard/) as string
+    expect(await cli('--help')).toEqual({ code: 0, out: usage })
+    expect(await cli('design', 'check', '--help')).toEqual({ code: 0, out: usage })
+    expect(await cli('diagram')).toEqual({ code: 1, out: usage })
+    expect(await cli('design', 'check')).toEqual({ code: 1, out: usage })
+  })
+
   it('names the machine to use when a module has several, and explains errors', async () => {
     expect(await cli('diagram', fixture('fetch.ts'), '--export', 'Nope')).toMatchObject({
       code: 1,

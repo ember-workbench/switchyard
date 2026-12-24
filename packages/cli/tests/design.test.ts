@@ -535,3 +535,39 @@ describe('design check: more rules', () => {
     expect(found).toContain('(ghost): no event ghost in design.ts')
   })
 })
+
+describe('the SCXML of a design', () => {
+  it('writes a final state, an eventless transition and a transition with no target', async () => {
+    edit('machine.ts', 'import { Machine,', 'import { always, Machine,')
+    edit('machine.ts', "Save.of('failed')", "Save.of('failed', { final: true })")
+    edit(
+      'machine.ts',
+      '  // Emitted events.',
+      `  /** A user who cannot edit does not save. */
+  @always({ from: Save.Saving, to: Save.Failed, guard: (m: ExampleMachine) => !m.canEdit })
+  stop_() {}
+
+  /** The user changes the text. */
+  @transition({ from: Save.Idle })
+  type() {}
+
+  // Emitted events.`,
+    )
+    edit(
+      'machine.ts',
+      '  @region(Save) accessor',
+      '  /** A field, not an event. */\n  @region(Save) accessor',
+    )
+    edit(
+      'design.ts',
+      "submit: { say: 'Save on the form' },",
+      "submit: { say: 's' }, type: { say: 't' },",
+    )
+    const { scxml, problems, eventDocs } = await analyzeDesign(dir, { typecheck: false })
+    expect(problems.filter(p => !p.startsWith('tour'))).toEqual([])
+    expect(scxml).toContain('<final id="save.failed">')
+    expect(scxml).toMatch(/<transition cond="[^"]+" target="save.failed" type="internal">/)
+    expect(scxml).toContain('<transition event="type"/>')
+    expect(eventDocs).not.toHaveProperty('save')
+  })
+})
