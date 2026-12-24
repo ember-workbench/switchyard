@@ -31,6 +31,8 @@ tester.run('no-unreachable-state', plugin.rules['no-unreachable-state'], {
     }`,
     // An enum no machine in the file uses may be used elsewhere: no report.
     states,
+    // A default export can have no name.
+    `export default class extends State { static label = 'none'; static Idle = this.of('idle') }`,
   ],
   invalid: [
     {
@@ -58,6 +60,14 @@ tester.run('no-unknown-guard', plugin.rules['no-unknown-guard'], {
     }`,
     // A subclass of another machine may inherit the getter: not checked.
     `class Strict extends Fetch { @transition({ guard: 'inherited' }) go() {} }`,
+    // Only a name is checked, alone or in `and`, `or` and `not`.
+    `class Fetch extends Machine {
+      @always({ guard: m => m.ready }) a() {}
+      @always({ guard: 3 }) b() {}
+      @always({ guard: custom('ready') }) c() {}
+    }`,
+    // A `guard` outside a decorator is not a guard of the machine.
+    `class Fetch extends Machine { @onEntry(FetchState.Idle) open() { routes.add({ guard: 'admin' }) } }`,
   ],
   invalid: [
     {
@@ -70,6 +80,10 @@ tester.run('no-unknown-guard', plugin.rules['no-unknown-guard'], {
         { message: 'Guard "isOnlin" is not a getter, field or method of Fetch.' },
         { message: 'Guard "ready" is not a getter, field or method of Fetch.' },
       ],
+    },
+    {
+      code: `export default class extends Machine { @always({ guard: 'ready' }) settle() {} }`,
+      errors: [{ message: 'Guard "ready" is not a getter, field or method of this class.' }],
     },
   ],
 })
@@ -84,6 +98,11 @@ tester.run('exhaustive-state-switch', plugin.rules['exhaustive-state-switch'], {
     switch (m.state) { case FetchState.Idle: break; default: break }`,
     // Not a state switch.
     `switch (x) { case 1: break }`,
+    `${states}
+    switch (m.kind) { case FetchState.Idle: break }`,
+    // No case names a State enum of this file.
+    `${states}
+    switch (m.state) { case Other.Idle: break; case 'x': break }`,
   ],
   invalid: [
     {
@@ -95,6 +114,15 @@ tester.run('exhaustive-state-switch', plugin.rules['exhaustive-state-switch'], {
             'switch on fetch.state misses FetchState.Loading, FetchState.Lost; add them or a default.',
         },
       ],
+    },
+    {
+      // The first enum decides. A member of a different enum does not count.
+      code: `${states}
+      class Pane extends State { static Done = Pane.of('done') }
+      switch (m.state) {
+        case FetchState.Idle: case FetchState.Loading: case FetchState.Lost: case Pane.Done: break
+      }`,
+      errors: [{ message: 'switch on m.state misses FetchState.Done; add them or a default.' }],
     },
   ],
 })
@@ -124,6 +152,33 @@ tester.run('state-brand', plugin.rules['state-brand'], {
         },
       ],
     },
+    {
+      // The first member is on the line of the brace.
+      code: `class Pane extends State { static Shown = Pane.of('shown') }`,
+      output: `class Pane extends State { private declare readonly brand: never; static Shown = Pane.of('shown') }`,
+      errors: 1,
+    },
+    {
+      code: `class Pane extends State {}`,
+      output: `class Pane extends State {
+  private declare readonly brand: never}`,
+      errors: 1,
+    },
+    {
+      code: `export default class extends State {
+  static Shown = this.of('shown')
+}`,
+      output: `export default class extends State {
+  private declare readonly brand: never
+  static Shown = this.of('shown')
+}`,
+      errors: [
+        {
+          message:
+            'This class needs `private declare readonly brand: never`, so TypeScript tells its states from other enums.',
+        },
+      ],
+    },
   ],
 })
 
@@ -146,6 +201,8 @@ tester.run('prefer-state-predicate', plugin.rules['prefer-state-predicate'], {
     `${tools}\nconst a = tool.isSelect`,
     // Not a State enum of this file.
     `const a = color === Color.Red`,
+    // Not a test for equality.
+    `${tools}\nconst a = tool instanceof Tool.Select`,
   ],
   invalid: [
     {
