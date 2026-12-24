@@ -3,6 +3,7 @@
 import { isFunction } from '@sindresorhus/is'
 import type {
   Action,
+  InvokeConfig,
   Machine,
   MachineConfig,
   StateConfig,
@@ -28,6 +29,9 @@ export interface GraphState {
   invoke: string[]
   children: GraphState[]
 }
+
+/** The label of a history state: `H*` for a deep one. */
+export const historyLabel = (s: GraphState) => (s.history === 'deep' ? 'H*' : 'H')
 
 /** One transition in a {@link Graph}, between states named by id. */
 export interface GraphTransition {
@@ -89,19 +93,47 @@ function transitionOf(id: string, event: string, t: TransitionConfig): GraphTran
 
 const delayEvent = (ms: string) => (/^\d+$/.test(ms) ? `after ${ms}ms` : `after ${ms}`)
 
+type Listed = [event: string, t: TransitionConfig]
+
+/** The transitions of `on` or `after`, each with its event as the diagram names it. */
+const keyed = (
+  entries: Record<string, TransitionConfig | TransitionConfig[]> | undefined,
+  eventOf: (key: string) => string,
+): Listed[] =>
+  Object.entries(entries ?? {}).flatMap(([key, ts]) =>
+    [ts].flat().map((t): Listed => [eventOf(key), t]),
+  )
+
+const ofInvoke = ({ onDone, onError }: InvokeConfig, id: string): Listed[] => [
+  ...(onDone ? [[`done: ${id}`, onDone] satisfies Listed] : []),
+  ...(onError ? [[`error: ${id}`, onError] satisfies Listed] : []),
+]
+
 /** The transitions a state config declares, in document order: `on`, `always`, `after`, invokes. */
 function transitionsOf(cfg: StateConfig, id: string, invokeIds: string[]): GraphTransition[] {
-  const events: [string, TransitionConfig][] = []
-  for (const [event, ts] of Object.entries(cfg.on ?? {}))
-    for (const t of [ts].flat()) events.push([event, t])
-  for (const t of cfg.always ?? []) events.push(['always', t])
-  for (const [ms, ts] of Object.entries(cfg.after ?? {}))
-    for (const t of [ts].flat()) events.push([delayEvent(ms), t])
-  ;(cfg.invoke ?? []).forEach((inv, i) => {
-    if (inv.onDone) events.push([`done: ${invokeIds[i]}`, inv.onDone])
-    if (inv.onError) events.push([`error: ${invokeIds[i]}`, inv.onError])
-  })
-  return events.map(([event, t]) => transitionOf(id, event, t))
+  const listed: Listed[] = [
+    ...keyed(cfg.on, event => event),
+    ...(cfg.always ?? []).map((t): Listed => ['always', t]),
+    ...keyed(cfg.after, delayEvent),
+    ...(cfg.invoke ?? []).flatMap((inv, i) => ofInvoke(inv, invokeIds[i]!)),
+  ]
+  return listed.map(([event, t]) => transitionOf(id, event, t))
+}
+
+const invokeIdsOf = (cfg: StateConfig, id: string) =>
+  (cfg.invoke ?? []).map((inv, i) => inv.id ?? `${id || '(root)'}:invocation[${i}]`)
+
+/** The fields that only a history state or a compound state has. */
+function detailsOf(
+  type: StateType,
+  cfg: StateConfig,
+  keys: string[],
+  id: string,
+): Pick<GraphState, 'history' | 'initial'> {
+  if (type === 'history') return { history: cfg.history ?? 'shallow' }
+  if (type !== 'compound' || !keys.length) return {}
+  const initial = initialOf(cfg, keys, id)
+  return initial ? { initial } : {}
 }
 
 function walk(
@@ -118,13 +150,9 @@ function walk(
     type,
     entry: actionNames(cfg.entry),
     exit: actionNames(cfg.exit),
-    invoke: (cfg.invoke ?? []).map((inv, i) => inv.id ?? `${id || '(root)'}:invocation[${i}]`),
+    invoke: invokeIdsOf(cfg, id),
     children: [],
-  }
-  if (type === 'history') state.history = cfg.history ?? 'shallow'
-  if (type === 'compound' && keys.length) {
-    const initial = initialOf(cfg, keys, id)
-    if (initial) state.initial = initial
+    ...detailsOf(type, cfg, keys, id),
   }
   transitions.push(...transitionsOf(cfg, id, state.invoke))
   state.children = keys.map(k => walk(cfg.states![k]!, k, childId(id, k), transitions))

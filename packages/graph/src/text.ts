@@ -1,5 +1,11 @@
 // Text renderers: Mermaid (renders in GitHub READMEs and PRs) and Graphviz DOT.
-import type { ActorNode, Graph, GraphState, MachineInterface } from './graph.js'
+import {
+  historyLabel,
+  type ActorNode,
+  type Graph,
+  type GraphState,
+  type MachineInterface,
+} from './graph.js'
 
 const mid = (id: string) => (id ? id.replace(/\W/g, '_') : 'root')
 
@@ -24,10 +30,6 @@ const dotId = (id: string) =>
   /^(?:\d|(?:node|edge|graph|digraph|subgraph|strict)$)/i.test(id) ? `"${id}"` : id
 
 const quote = (s: string) => s.replace(/"/g, "'")
-
-function historyLabel(s: GraphState) {
-  return s.history === 'deep' ? 'H*' : 'H'
-}
 
 /** A Mermaid `stateDiagram-v2`. */
 export function toMermaid(graph: Graph): string {
@@ -69,6 +71,29 @@ export function toMermaid(graph: Graph): string {
   return `${lines.join('\n')}\n`
 }
 
+/** The first lines of a cluster: its label, its anchor and its initial marker. */
+function clusterHead(s: GraphState, idOf: (path: string) => string): string[] {
+  const id = idOf(s.id)
+  const head = [
+    `subgraph cluster_${id} {`,
+    `  label="${quote(s.key)}"; style=${s.type === 'parallel' ? 'dashed' : 'rounded'};`,
+    // An invisible anchor: edges point at it and are clipped to the cluster (lhead/ltail).
+    `  ${dotId(id)} [shape=point, style=invis];`,
+  ]
+  if (!s.initial) return head
+  const start = dotId(`${id}__start`)
+  return [
+    ...head,
+    `  ${start} [shape=point, width=0.1];`,
+    `  ${start} -> ${dotId(idOf(s.initial))};`,
+  ]
+}
+
+function leafAttrs(s: GraphState): string {
+  if (s.type === 'history') return `shape=circle, label="${historyLabel(s)}"`
+  return `label="${quote(s.key)}"${s.type === 'final' ? ', peripheries=2' : ''}`
+}
+
 /** Graphviz DOT. Compound states are clusters; edges to them meet the cluster's border. */
 export function toDot(graph: Graph): string {
   const lines = [
@@ -84,25 +109,12 @@ export function toDot(graph: Graph): string {
     const pad = '  '.repeat(depth)
     if (s.children.length && s.type !== 'history') {
       clusters.add(s.id)
-      lines.push(`${pad}subgraph cluster_${idOf(s.id)} {`)
-      lines.push(
-        `${pad}  label="${quote(s.key)}"; style=${s.type === 'parallel' ? 'dashed' : 'rounded'};`,
-      )
-      // An invisible anchor: edges point at it and are clipped to the cluster (lhead/ltail).
-      lines.push(`${pad}  ${dotId(idOf(s.id))} [shape=point, style=invis];`)
-      if (s.initial) {
-        lines.push(`${pad}  ${dotId(`${idOf(s.id)}__start`)} [shape=point, width=0.1];`)
-        lines.push(`${pad}  ${dotId(`${idOf(s.id)}__start`)} -> ${dotId(idOf(s.initial))};`)
-      }
+      lines.push(...clusterHead(s, idOf).map(line => `${pad}${line}`))
       s.children.forEach(c => declare(c, depth + 1))
       lines.push(`${pad}}`)
       return
     }
-    const attrs =
-      s.type === 'history'
-        ? `shape=circle, label="${historyLabel(s)}"`
-        : `label="${quote(s.key)}"${s.type === 'final' ? ', peripheries=2' : ''}`
-    lines.push(`${pad}${dotId(idOf(s.id))} [${attrs}];`)
+    lines.push(`${pad}${dotId(idOf(s.id))} [${leafAttrs(s)}];`)
   }
 
   if (graph.root.initial) {
