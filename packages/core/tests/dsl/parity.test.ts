@@ -64,6 +64,23 @@ describe('waitFor and toPromise', () => {
     await expect(editing).resolves.toBe(m)
   })
 
+  it('waitFor rejects when the predicate throws, now or after a change, and stops watching', async () => {
+    const m = new Editor()
+    let calls = 0
+    const now = waitFor(m, () => {
+      calls++
+      throw new Error('bad predicate')
+    })
+    await expect(now).rejects.toThrow('bad predicate')
+    const later = waitFor(m, x => {
+      if (x.matches(Doc.Editing)) throw new Error('bad later')
+      return false
+    })
+    expect(() => m.edit()).not.toThrow()
+    await expect(later).rejects.toThrow('bad later')
+    expect(calls).toBe(1)
+  })
+
   it('waitFor rejects after its timeout, on the machine clock', async () => {
     const clock = manualClock()
     const m = new Editor()

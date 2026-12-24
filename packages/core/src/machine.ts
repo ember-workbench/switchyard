@@ -699,8 +699,15 @@ export function waitFor<M extends Machine<unknown>>(
       if (handle !== undefined) timers.clearTimeout(handle)
       fn()
     }
-    const check = () => predicate(machine) && settle(() => resolve(machine))
-    const unsubscribe = machine.subscribe(() => void check())
+    const check = () => {
+      if (settled) return
+      try {
+        if (predicate(machine)) settle(() => resolve(machine))
+      } catch (error) {
+        settle(() => reject(error as Error))
+      }
+    }
+    const unsubscribe = machine.subscribe(check)
     off = unsubscribe
     if (settled) unsubscribe()
     check()
