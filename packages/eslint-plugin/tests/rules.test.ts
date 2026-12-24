@@ -133,6 +133,18 @@ tester.run('state-brand', plugin.rules['state-brand'], {
       ],
     },
     {
+      // The first member is on the line of the brace.
+      code: `class Pane extends State { static Shown = Pane.of('shown') }`,
+      output: `class Pane extends State { private declare readonly brand: never; static Shown = Pane.of('shown') }`,
+      errors: 1,
+    },
+    {
+      code: `class Pane extends State {}`,
+      output: `class Pane extends State {
+  private declare readonly brand: never}`,
+      errors: 1,
+    },
+    {
       code: `export default class extends State {
   static Shown = this.of('shown')
 }`,

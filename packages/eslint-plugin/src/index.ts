@@ -275,6 +275,10 @@ const preferStatePredicate: Rule.RuleModule = {
   },
 }
 
+interface Loc {
+  start: { line: number; column: number }
+}
+
 const BRAND = 'private declare readonly brand: never'
 
 const stateBrand: Rule.RuleModule = {
@@ -300,8 +304,10 @@ const stateBrand: Rule.RuleModule = {
           message: `${classLabel(c, 'This class')} needs \`${BRAND}\`, so TypeScript tells its states from other enums.`,
           fix: fixer => {
             const [open] = body['range'] as [number, number]
-            const first = members[0] as { loc?: { start: { column: number } } } | undefined
-            const indent = ' '.repeat(first?.loc?.start.column ?? 2)
+            const first = members[0]?.['loc'] as Loc | undefined
+            if (first?.start.line === (body['loc'] as Loc).start.line)
+              return fixer.insertTextAfterRange([open, open + 1], ` ${BRAND};`)
+            const indent = ' '.repeat(first?.start.column ?? 2)
             return fixer.insertTextAfterRange([open, open + 1], `\n${indent}${BRAND}`)
           },
         })
