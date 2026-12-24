@@ -293,3 +293,72 @@ describe('ids in the text formats', () => {
     expect(text).toContain('  actor --> actor_a_b_2\n')
   })
 })
+
+describe('a config with each kind of state', () => {
+  const src = () => undefined
+  const isReady = () => true
+  const config = {
+    invoke: [{ src }],
+    states: {
+      wait: {
+        on: { go: [{ target: 'done', guard: isReady }, { target: 'work' }] },
+        invoke: [{ src, onDone: { target: 'done' }, onError: { target: 'work' } }],
+      },
+      work: {
+        type: 'parallel' as const,
+        states: {
+          left: {
+            states: { on: {}, last: { type: 'history' as const, history: 'deep' as const } },
+          },
+          right: { states: { off: {}, recent: { type: 'history' as const } } },
+        },
+      },
+      done: { type: 'final' as const },
+    },
+  }
+  const g = toGraph(config, 'Each')
+
+  it('keeps each candidate of an event, and names an invoke by its state', () => {
+    expect(g.root.invoke).toEqual(['(root):invocation[0]'])
+    expect(g.transitions.map(t => `${t.source} -> ${t.target}: ${t.label}`)).toEqual([
+      'wait -> done: go [isReady]',
+      'wait -> work: go',
+      'wait -> done: done: wait:invocation[0]',
+      'wait -> work: error: wait:invocation[0]',
+    ])
+  })
+
+  it('gives a history state its depth, and only a compound state an initial state', () => {
+    const by = new Map(states(g).map(s => [s.id, s]))
+    expect(by.get('work.left.last')).toMatchObject({ history: 'deep' })
+    expect(by.get('work.right.recent')).toMatchObject({ history: 'shallow' })
+    expect(
+      states(g)
+        .filter(s => 'initial' in s)
+        .map(s => `${s.id}>${s.initial}`),
+    ).toEqual(['>wait', 'work.left>work.left.on', 'work.right>work.right.off'])
+    const onlyHistory = { states: { a: { states: { h: { type: 'history' as const } } } } }
+    expect(states(toGraph(onlyHistory))[1]).not.toHaveProperty('initial')
+    expect(toGraph({ initial: 'gone' }).root).not.toHaveProperty('initial')
+  })
+
+  it('draws them in DOT', () => {
+    const dot = toDot(g)
+    expect(dot).toContain('label="work"; style=dashed;')
+    expect(dot).toContain('label="left"; style=rounded;')
+    expect(dot).not.toContain('work__start')
+    expect(dot).toContain('work_left_last [shape=circle, label="H*"];')
+    expect(dot).toContain('work_right_recent [shape=circle, label="H"];')
+  })
+
+  it('draws them in SVG, each in its own place', async () => {
+    const svg = await toSvg(g)
+    expect(svg.match(/class="sy-inner"/g)).toHaveLength(1)
+    expect(svg.match(/stroke-dasharray/g)).toHaveLength(3)
+    expect(svg).toContain('>H*</text>')
+    const places = [
+      ...svg.matchAll(/data-state="[^"]+"><(?:rect|circle) c?x="([\d.]+)" c?y="([\d.]+)"/g),
+    ]
+    expect(new Set(places.map(([, x, y]) => `${x} ${y}`)).size).toBe(states(g).length - 1)
+  })
+})

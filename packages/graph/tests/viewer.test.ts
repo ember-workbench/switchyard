@@ -2,7 +2,16 @@
 import { configure } from '@harnessed-ts/core'
 import { dom } from '@harnessed-ts/dom'
 import '@harnessed-ts/should/register'
-import { always, Machine, manualClock, State, transition, waitFor } from '@switchyard-ts/core'
+import {
+  after,
+  always,
+  invoke,
+  Machine,
+  manualClock,
+  State,
+  transition,
+  waitFor,
+} from '@switchyard-ts/core'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { defineDiagramElement, mountDiagram, type SwitchyardDiagram } from '../src/viewer.js'
@@ -87,6 +96,31 @@ it('flashes the transition of a failed invoke', async () => {
   await diagram().taken.should.equal('error: load')
 })
 
+it('flashes the transition of a finished invoke and of a named delay', async () => {
+  const clock = manualClock()
+  class Light extends State {
+    declare private readonly brand: never
+    static Red = Light.of('red')
+    static Green = Light.of('green')
+  }
+  class Signal extends Machine<Light> {
+    static override clock = clock
+    get redFor() {
+      return 100
+    }
+    @transition({ from: Light.Red, to: Light.Green }) go() {}
+    @after('redFor', { from: Light.Red, to: Light.Green }) turn() {}
+    @transition({ from: Light.Green, to: Light.Red }) back() {}
+    @invoke(Light.Green, { onDone: Light.Red }) async drive() {}
+  }
+  const m = new Signal()
+  await mountDiagram(host(document.createElement('div')), m)
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  clock.advance(100)
+  await waitFor(m, () => m.matches(Light.Red))
+  await diagram().allTaken.should.eql(['after redFor', 'done: drive'])
+})
+
 it('flashes an eventless transition', async () => {
   class Step extends State {
     declare private readonly brand: never
@@ -144,6 +178,18 @@ it('<switchyard-diagram> follows the machine again after a move in the page', as
   await Promise.resolve()
   m.fetch('/user')
   await vi.waitFor(() => diagram().active.should.eql(['loading', 'loading.first']))
+})
+
+it('<switchyard-diagram> follows a machine one time when it gets the machine first', async () => {
+  defineDiagramElement()
+  const el = document.createElement('switchyard-diagram') as SwitchyardDiagram
+  const m = new PendingFetch()
+  const subscribe = vi.spyOn(m, 'subscribe')
+  el.machine = m
+  host(el)
+  // Layouts end in the order that they start, so a second draw of `el` is over after this one.
+  await mountDiagram(document.createElement('div'), new PendingFetch())
+  expect(subscribe).toHaveBeenCalledTimes(1)
 })
 
 it('<switchyard-diagram> stops when it leaves the page', async () => {
