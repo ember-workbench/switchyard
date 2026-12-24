@@ -145,6 +145,32 @@ describe('coverage', () => {
   })
 })
 
+describe('coverage of an event pattern', () => {
+  it('counts the transition of each event that the pattern matches', () => {
+    class Any extends Machine<FetchState> {
+      @transition({ event: 'media.*', from: FetchState.Idle, to: FetchState.Done, guard: 'ok' })
+      media() {}
+      @transition({ event: '*', from: FetchState.Done, to: FetchState.Idle })
+      other() {}
+      get ok() {
+        return ok
+      }
+    }
+    let ok = false
+    const cov = coverage(Any)
+    const m = new Any()
+    cov.track(m)
+    m.send('media.ended')
+    expect(cov.report().guards.missing).toEqual(['idle -> done: media.* [ok] / media (allowed)'])
+    ok = true
+    m.send('media')
+    expect(cov.report().transitions.missing).toEqual(['done -> idle: * / other'])
+    m.send('anything')
+    expect(cov.report().transitions).toEqual({ covered: 2, total: 2, missing: [] })
+    expect(cov.report().guards).toEqual({ covered: 2, total: 2, missing: [] })
+  })
+})
+
 describe('coverage of guards', () => {
   it('counts the branch that a guard allows and the branch that it blocks', () => {
     const cov = coverage(Fetch)

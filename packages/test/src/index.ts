@@ -106,7 +106,7 @@ export function simplePaths<M extends Machine<unknown>>(
   const limit = options.limit ?? 1000
   const out: ModelPath[] = []
   const visit = (steps: PathStep[], machine: M, onPath: Set<string>) => {
-    if (steps.length >= maxDepth) return
+    if (out.length >= limit || steps.length >= maxDepth) return
     for (const n of next(steps, machine)) {
       if (out.length >= limit) return
       const k = key(n.machine)
@@ -240,6 +240,12 @@ export function exposeMachine(machine: Machine<unknown>, options: ExposeOptions)
   }
 }
 
+/** True when a transition with `pattern` takes `event`: the name, `media.*` or `*`. */
+const handles = (pattern: string, event: string) =>
+  pattern === event ||
+  pattern === '*' ||
+  (pattern.endsWith('.*') && `${event}.`.startsWith(pattern.slice(0, -1)))
+
 /** True when `state` is on. The root, with the path `''`, is always on. */
 const active = (leaves: string[], state: string) =>
   !state || leaves.some(l => l === state || l.startsWith(`${state}.`))
@@ -261,9 +267,13 @@ export function coverage(Class: MachineClass) {
   const guarded = graph.transitions.filter(t => t.guard)
   const sameEdge = (t: { source: string; target: string }, g: GraphTransition) =>
     t.source === g.source && t.target === (g.target ?? g.source)
-  // An eventless step reports the event that led to it.
-  const tookAlways = (e: MachineTrace['events'][number], g: GraphTransition) =>
-    e.taken.some(t => sameEdge(t, g) && !byKey.has(`${t.source}|${t.target}|${e.event}`))
+  const patterns = [...new Set(graph.transitions.map(t => t.event))]
+  /** The event of the graph that a transition took: the event, its pattern, or `always`. */
+  const eventTaken = (t: { source: string; target: string }, event: string) =>
+    // An eventless step reports the event that led to it.
+    [event, ...patterns.filter(p => handles(p, event)), 'always'].find(e =>
+      byKey.has(`${t.source}|${t.target}|${e}`),
+    )
   const traces: MachineTrace[] = []
   const name = graph.name
 
@@ -297,16 +307,15 @@ export function coverage(Class: MachineClass) {
         }
         for (const e of trace.events) {
           for (const t of e.taken) {
-            const exact = byKey.get(`${t.source}|${t.target}|${e.event}`)
-            // An eventless step reports the event that led to it, so fall back to `always`.
-            for (const l of exact ?? byKey.get(`${t.source}|${t.target}|always`) ?? [])
+            const event = eventTaken(t, e.event)
+            for (const l of byKey.get(`${t.source}|${t.target}|${event}`) ?? [])
               seenTransitions.add(l)
           }
           for (const g of guarded) {
-            if (g.event === 'always' && tookAlways(e, g)) seenGuards.add(`${label(g)} (allowed)`)
-            if (g.event !== e.event || !active(e.from, g.source)) continue
-            const took = e.taken.some(t => sameEdge(t, g))
-            seenGuards.add(`${label(g)} (${took ? 'allowed' : 'blocked'})`)
+            const took = e.taken.some(t => sameEdge(t, g) && eventTaken(t, e.event) === g.event)
+            if (took) seenGuards.add(`${label(g)} (allowed)`)
+            else if (handles(g.event, e.event) && active(e.from, g.source))
+              seenGuards.add(`${label(g)} (blocked)`)
           }
         }
       }
