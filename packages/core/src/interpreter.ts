@@ -326,18 +326,35 @@ export function createInterpreter(
     }
   }
 
-  function restoreSnapshot(snap: Snapshot) {
-    const leaves = snap.configuration.map(nodeAt)
-    const history = snapshotHistory(nodes, snap)
-    const toEnter = new Set<Node>()
+  function setHistory(history: Iterable<readonly [Node, Node[]]>) {
     historyValue.clear()
     for (const [h, ns] of history) historyValue.set(h, [...ns])
+  }
+
+  /** The states of a snapshot. The entry of a history state reads `historyValue`. */
+  function statesToRestore(leaves: Node[]) {
+    const toEnter = new Set<Node>()
     for (const n of leaves) {
       addDescendantStatesToEnter(n, toEnter)
       addAncestorStatesToEnter(n, root, toEnter)
     }
     if (root.type === 'parallel') addMissingRegions(root, toEnter)
-    assertOneChildActive(root, toEnter, activeOwner(snap, leaves))
+    return toEnter
+  }
+
+  function restoreSnapshot(snap: Snapshot) {
+    const leaves = snap.configuration.map(nodeAt)
+    const history = snapshotHistory(nodes, snap)
+    const recorded = [...historyValue]
+    setHistory(history)
+    let toEnter: Set<Node>
+    try {
+      toEnter = statesToRestore(leaves)
+      assertOneChildActive(root, toEnter, activeOwner(snap, leaves))
+    } catch (error) {
+      setHistory(recorded)
+      throw error
+    }
     halt()
     configuration.clear()
     status = snap.status === 'done' ? 'done' : 'active'
