@@ -279,10 +279,14 @@ export async function run(argv: string[], out: { write(s: string): void }): Prom
     return 1
   }
   const { values, positionals } = parsed
-  if (positionals[0] === 'design' && !values.help) return runDesign(parsed, out)
-  if (values.help || !positionals[1] || !isCommand(positionals[0])) {
+  if (values.help) {
     out.write(USAGE)
-    return values.help ? 0 : 1
+    return 0
+  }
+  if (positionals[0] === 'design') return runDesign(parsed, out)
+  if (!positionals[1] || !isCommand(positionals[0])) {
+    out.write(USAGE)
+    return 1
   }
   return runConvert(positionals, values, out)
 }

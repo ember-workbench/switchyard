@@ -30,6 +30,11 @@ export interface DesignFlags {
   subject?: string
 }
 
+function dateFlag(date = new Date().toISOString().slice(0, 10)): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new DesignError('--date must be YYYY-MM-DD.')
+  return date
+}
+
 /** The flags that `design new` needs, checked. */
 function newDesignFlags(flags: DesignFlags): {
   title: string
@@ -45,9 +50,7 @@ function newDesignFlags(flags: DesignFlags): {
     throw new DesignError(
       '--class must be a PascalCase name that ends in Machine, for example UploadMachine.',
     )
-  const date = flags.date ?? new Date().toISOString().slice(0, 10)
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new DesignError('--date must be YYYY-MM-DD.')
-  return { title, cls, owner, date }
+  return { title, cls, owner, date: dateFlag(flags.date) }
 }
 
 /** The words go into source text (a string and a comment), so they cannot end one. */

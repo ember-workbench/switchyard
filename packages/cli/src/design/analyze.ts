@@ -165,12 +165,17 @@ function childrenOf(sc: Scan, opts: TS.Expression | undefined): string | undefin
     ?.initializer.getText(src)
 }
 
+/** The call that is the value of a property, or undefined. */
+function initialCall(ts: typeof TS, member: TS.ClassElement): TS.CallExpression | undefined {
+  if (!ts.isPropertyDeclaration(member) || !member.initializer) return undefined
+  return ts.isCallExpression(member.initializer) ? member.initializer : undefined
+}
+
 /** A state value: `static Open = Menu.of('open', { children: Child })`. */
 function readValue(sc: Scan, name: string, member: TS.ClassElement): void {
   const { ts } = sc
-  if (!ts.isPropertyDeclaration(member) || !member.initializer) return
-  if (!ts.isCallExpression(member.initializer)) return
-  const call = member.initializer
+  const call = initialCall(ts, member)
+  if (!call) return
   const first = call.arguments[0]
   const isOf = ts.isPropertyAccessExpression(call.expression) && call.expression.name.text === 'of'
   if (!isOf || !first || !ts.isStringLiteral(first)) return
@@ -202,10 +207,10 @@ function readDecorator(sc: Scan, dec: TS.Decorator, member: TS.ClassElement): vo
   if (!ts.isCallExpression(call)) return
   const fn = call.expression.getText(src)
   const arg = call.arguments[0]
+  const name = member.name?.getText(src)
   // A region: `@region(Save) accessor save!: Save`.
-  if (fn === 'region' && member.name && arg)
-    sc.regions.set(member.name.getText(src), arg.getText(src))
-  if (fn === 'always' && member.name) docs.always.add(member.name.getText(src))
+  if (fn === 'region' && name && arg) sc.regions.set(name, arg.getText(src))
+  if (fn === 'always' && name) docs.always.add(name)
   if (fn === 'transition' && arg) readTransition(sc, arg, member)
 }
 
@@ -214,10 +219,9 @@ function readMachineMember(sc: Scan, member: TS.ClassElement): void {
   const { ts, src, docs } = sc
   for (const dec of ts.canHaveDecorators(member) ? (ts.getDecorators(member) ?? []) : [])
     readDecorator(sc, dec, member)
-  if ((ts.isMethodDeclaration(member) || ts.isGetAccessor(member)) && member.name) {
-    const doc = jsdoc(ts, member)
-    if (doc) docs.events[member.name.getText(src)] ??= doc
-  }
+  if (!ts.isMethodDeclaration(member) && !ts.isGetAccessor(member)) return
+  const doc = jsdoc(ts, member)
+  if (doc) docs.events[member.name.getText(src)] ??= doc
 }
 
 function readClass(sc: Scan, node: TS.ClassDeclaration, name: string): void {
@@ -297,6 +301,16 @@ function actionBlock(tag: string, names: string[], n: number): string[] {
   return [`${pad(n)}<${tag}>`, ...logs(names, n + 1), `${pad(n)}</${tag}>`]
 }
 
+/** The start tag of a transition, without its last `>`. */
+function transitionTag(t: Graph['transitions'][number]): string {
+  const attrs = [
+    t.event === 'always' ? '' : `event="${esc(t.event)}"`,
+    t.guard ? `cond="${esc(t.guard)}"` : '',
+    t.target !== undefined ? `target="${esc(t.target || 'root')}" type="internal"` : '',
+  ]
+  return `<transition ${attrs.filter(Boolean).join(' ')}`
+}
+
 /** The lines of one transition, after the comment of its reason. */
 function transitionLines(
   t: Graph['transitions'][number],
@@ -304,15 +318,10 @@ function transitionLines(
   n: number,
 ): string[] {
   const reason = reasons[`${t.event}@${t.source}`]
-  const a = [
-    t.event === 'always' ? '' : `event="${esc(t.event)}"`,
-    t.guard ? `cond="${esc(t.guard)}"` : '',
-    t.target !== undefined ? `target="${esc(t.target || 'root')}" type="internal"` : '',
-  ].filter(Boolean)
   const acts = logs(t.actions, n + 1)
   return [
     ...(reason ? [`${pad(n)}${comment(reason)}`] : []),
-    `${pad(n)}<transition ${a.join(' ')}${acts.length ? '>' : '/>'}`,
+    `${pad(n)}${transitionTag(t)}${acts.length ? '>' : '/>'}`,
     ...(acts.length ? [...acts, `${pad(n)}</transition>`] : []),
   ]
 }
@@ -419,13 +428,17 @@ interface Model {
   problems: string[]
 }
 
-/** Reads the files of a design. Throws a {@link DesignError} for a missing file or a type error. */
-async function loadDesign(dir: string, legacy: boolean, typecheck: boolean): Promise<DesignOf> {
+function assertFiles(dir: string): void {
   for (const name of DESIGN_FILES)
     if (!existsSync(join(dir, name)))
       throw new DesignError(
         `${join(dir, name)} is missing. Run \`switchyard design new\` to start a design.`,
       )
+}
+
+/** Reads the files of a design. Throws a {@link DesignError} for a missing file or a type error. */
+async function loadDesign(dir: string, legacy: boolean, typecheck: boolean): Promise<DesignOf> {
+  assertFiles(dir)
   if (typecheck) {
     const errors = await typeErrors(dir, legacy)
     if (errors) throw new DesignError(`The type check failed.\n${errors.trimEnd()}`)
@@ -501,11 +514,16 @@ function noReason(t: Graph['transitions'][number], method: string | undefined): 
   return `transition ${t.source} --${t.event}--> ${t.target ?? '(no target)'} has no reason: give ${method ?? 'its @always method'} JSDoc or reasons["${reasonKey(t)}"]`
 }
 
+/** The reason of a transition: the text of the design first, then the JSDoc of its method. */
+function reasonOf(m: Model, t: Graph['transitions'][number], method: string | undefined) {
+  return m.d.reasons?.[reasonKey(t)] ?? (method ? m.docs.events[method] : undefined)
+}
+
 function buildReasons(m: Model): Record<string, string> {
   const reasons: Record<string, string> = {}
   for (const t of m.graph.transitions) {
     const method = reasonMethod(m, t)
-    const r = m.d.reasons?.[reasonKey(t)] ?? (method ? m.docs.events[method] : undefined)
+    const r = reasonOf(m, t, method)
     if (r) reasons[reasonKey(t)] = r
     else m.problems.push(noReason(t, method))
   }
@@ -677,6 +695,15 @@ function checkHeader(m: Model): void {
     problems.push(`status "${d.status}" must be Draft, In review or Approved`)
 }
 
+/** What is wrong with the ref of a screen, or undefined when it is a page that the design can show. */
+function refProblem(dir: string, ref: string): string | undefined {
+  if (/^https:\/\//i.test(ref)) return undefined
+  if (!isSafeLink(ref) || ref.startsWith('/'))
+    return `${JSON.stringify(ref)} must be a relative path or an https URL`
+  const file = ref.replace(/[#?].*$/, '')
+  return existsSync(join(dir, file)) ? undefined : `${file} is not a file`
+}
+
 /** Checks one screen of `design.ts`. */
 function checkScreen(m: Model, dir: string, [state, screen]: [string, Screen]): void {
   const at = `screens[${JSON.stringify(state)}]`
@@ -685,13 +712,8 @@ function checkScreen(m: Model, dir: string, [state, screen]: [string, Screen]): 
     if (!screen.why?.trim()) m.problems.push(`${at}: ui: false needs a reason in why`)
     return
   }
-  if (!/^https:\/\//i.test(screen) && (!isSafeLink(screen) || screen.startsWith('/'))) {
-    m.problems.push(`${at}: ${JSON.stringify(screen)} must be a relative path or an https URL`)
-    return
-  }
-  const file = screen.replace(/[#?].*$/, '')
-  if (!/^https:/i.test(screen) && !existsSync(join(dir, file)))
-    m.problems.push(`${at}: ${file} is not a file`)
+  const problem = refProblem(dir, screen)
+  if (problem) m.problems.push(`${at}: ${problem}`)
 }
 
 function checkScreens(m: Model, dir: string, leaves: string[]): void {
