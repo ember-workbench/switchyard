@@ -195,21 +195,55 @@ interface Actor {
   send(event: EventObject): void
 }
 
+function indexNodes(root: Node): Map<string, Node> {
+  const nodes = new Map<string, Node>()
+  const index = (n: Node) => {
+    nodes.set(n.id, n)
+    n.children.forEach(index)
+  }
+  index(root)
+  return nodes
+}
+
+function snapshotNode(nodes: Map<string, Node>, path: string): Node {
+  const n = path ? nodes.get(path) : undefined
+  if (!n || n.type === 'history') throw new Error(`Snapshot names unknown state "${path}"`)
+  return n
+}
+
+function snapshotHistory(nodes: Map<string, Node>, snap: Snapshot) {
+  return Object.entries(snap.history ?? {}).map(([id, paths]) => {
+    const h = nodes.get(id)
+    if (h?.type !== 'history') throw new Error(`Snapshot names unknown history state "${id}"`)
+    return [h, paths.map(p => snapshotNode(nodes, p))] as const
+  })
+}
+
+/** The path of the snapshot that is, or is inside, state `k`. */
+const activeOwner = (snap: Snapshot, leaves: Node[]) => (k: Node) =>
+  snap.configuration.find((_p, i) => leaves[i] === k || isDescendant(leaves[i]!, k))
+
+/** A compound state with two active children is a snapshot that cannot be real. */
+function assertOneChildActive(
+  root: Node,
+  toEnter: Set<Node>,
+  from: (k: Node) => string | undefined,
+) {
+  for (const c of [root, ...toEnter]) {
+    if (c.type !== 'compound') continue
+    const kids = c.children.filter(k => toEnter.has(k))
+    if (kids.length < 2) continue
+    throw new Error(`Snapshot has both "${from(kids[0]!)}" and "${from(kids[1]!)}" active`)
+  }
+}
+
 export function createInterpreter(
   config: MachineConfig,
   options: InterpreterOptions = {},
 ): Interpreter {
   const root = build(config)
-  const nodes = new Map<string, Node>()
-  ;(function index(n: Node) {
-    nodes.set(n.id, n)
-    n.children.forEach(index)
-  })(root)
-  const nodeAt = (path: string) => {
-    const n = path ? nodes.get(path) : undefined
-    if (!n || n.type === 'history') throw new Error(`Snapshot names unknown state "${path}"`)
-    return n
-  }
+  const nodes = indexNodes(root)
+  const nodeAt = (path: string) => snapshotNode(nodes, path)
   const configuration = new Set<Node>()
   const historyValue = new Map<Node, Node[]>()
   const internalQueue: EventObject[] = []
@@ -228,14 +262,18 @@ export function createInterpreter(
   // TypeScript's narrowing of `status` cannot see.
   const stopped = () => status === 'stopped'
 
-  const api: ActionApi = {
-    raise: e => void internalQueue.push(e),
-    send: e => void interpreter.send(e),
-    sendTo: (id, e) => {
-      const actor = actors.get(id)
-      if (actor) actor.send(e)
-      else internalQueue.push({ type: 'error.communication', id, event: e })
-    },
+  const api = makeApi()
+
+  function makeApi(): ActionApi {
+    return {
+      raise: e => void internalQueue.push(e),
+      send: e => void interpreter.send(e),
+      sendTo: (id, e) => {
+        const actor = actors.get(id)
+        if (actor) actor.send(e)
+        else internalQueue.push({ type: 'error.communication', id, event: e })
+      },
+    }
   }
 
   function inspect(e: InspectionEvent) {
@@ -249,6 +287,71 @@ export function createInterpreter(
     } catch (error) {
       internalQueue.push({ type: 'error.execution', error })
     }
+  }
+
+  // Runs one step with `processing` set; a stop made during the step exits the states after it.
+  function processStep(step: () => void) {
+    processing = true
+    try {
+      step()
+    } finally {
+      processing = false
+      if (stopped()) exitAll()
+    }
+  }
+
+  function startMachine() {
+    status = 'active'
+    processStep(enterInitial)
+  }
+
+  function enterInitial() {
+    run(root.entry)
+    const targets = root.type === 'parallel' ? root.children.filter(isState) : [root.initial!]
+    enterStates([transition(root, undefined, targets)])
+    runToStable()
+    endMacrostep()
+    if (!stopped()) notify()
+    drain()
+  }
+
+  function readSnapshot(): Required<Snapshot> {
+    return {
+      status,
+      configuration: [...configuration]
+        .filter(isAtomic)
+        .sort(byDocumentOrder)
+        .map(n => n.id),
+      history: Object.fromEntries([...historyValue].map(([h, ns]) => [h.id, ns.map(n => n.id)])),
+    }
+  }
+
+  function restoreSnapshot(snap: Snapshot) {
+    const leaves = snap.configuration.map(nodeAt)
+    const history = snapshotHistory(nodes, snap)
+    const toEnter = new Set<Node>()
+    historyValue.clear()
+    for (const [h, ns] of history) historyValue.set(h, [...ns])
+    for (const n of leaves) {
+      addDescendantStatesToEnter(n, toEnter)
+      addAncestorStatesToEnter(n, root, toEnter)
+    }
+    if (root.type === 'parallel') addMissingRegions(root, toEnter)
+    assertOneChildActive(root, toEnter, activeOwner(snap, leaves))
+    halt()
+    configuration.clear()
+    status = snap.status === 'done' ? 'done' : 'active'
+    for (const n of [...toEnter].sort(byDocumentOrder)) {
+      configuration.add(n)
+      if (status === 'active') activate(n)
+    }
+    processStep(settleRestored)
+  }
+
+  function settleRestored() {
+    endMacrostep()
+    notify()
+    drain()
   }
 
   const interpreter: Interpreter = {
@@ -270,34 +373,14 @@ export function createInterpreter(
       )
     },
     start() {
-      if (status !== 'idle') return this
-      status = 'active'
-      processing = true
-      try {
-        run(root.entry)
-        const targets = root.type === 'parallel' ? root.children.filter(isState) : [root.initial!]
-        enterStates([transition(root, undefined, targets)])
-        runToStable()
-        endMacrostep()
-        if (!stopped()) notify()
-        drain()
-      } finally {
-        processing = false
-        if (stopped()) exitAll()
-      }
+      if (status === 'idle') startMachine()
       return this
     },
     send(e) {
       if (status === 'stopped' || status === 'done') return this
       externalQueue.push(e)
       if (status === 'active' && !processing) {
-        processing = true
-        try {
-          drain()
-        } finally {
-          processing = false
-          if (stopped()) exitAll()
-        }
+        processStep(drain)
       }
       return this
     },
@@ -310,55 +393,9 @@ export function createInterpreter(
       else halt()
       return this
     },
-    snapshot() {
-      return {
-        status,
-        configuration: [...configuration]
-          .filter(isAtomic)
-          .sort(byDocumentOrder)
-          .map(n => n.id),
-        history: Object.fromEntries([...historyValue].map(([h, ns]) => [h.id, ns.map(n => n.id)])),
-      }
-    },
+    snapshot: readSnapshot,
     restore(snap) {
-      const leaves = snap.configuration.map(nodeAt)
-      const history = Object.entries(snap.history ?? {}).map(([id, paths]) => {
-        const h = nodes.get(id)
-        if (h?.type !== 'history') throw new Error(`Snapshot names unknown history state "${id}"`)
-        return [h, paths.map(nodeAt)] as const
-      })
-      const toEnter = new Set<Node>()
-      historyValue.clear()
-      for (const [h, ns] of history) historyValue.set(h, [...ns])
-      for (const n of leaves) {
-        addDescendantStatesToEnter(n, toEnter)
-        addAncestorStatesToEnter(n, root, toEnter)
-      }
-      if (root.type === 'parallel') addMissingRegions(root, toEnter)
-      for (const c of [root, ...toEnter]) {
-        if (c.type !== 'compound') continue
-        const kids = c.children.filter(k => toEnter.has(k))
-        if (kids.length < 2) continue
-        const from = (k: Node) =>
-          snap.configuration.find((_p, i) => leaves[i] === k || isDescendant(leaves[i]!, k))
-        throw new Error(`Snapshot has both "${from(kids[0]!)}" and "${from(kids[1]!)}" active`)
-      }
-      halt()
-      configuration.clear()
-      status = snap.status === 'done' ? 'done' : 'active'
-      for (const n of [...toEnter].sort(byDocumentOrder)) {
-        configuration.add(n)
-        if (status === 'active') activate(n)
-      }
-      processing = true
-      try {
-        endMacrostep()
-        notify()
-        drain()
-      } finally {
-        processing = false
-        if (stopped()) exitAll()
-      }
+      restoreSnapshot(snap)
       return this
     },
     subscribe(listener) {
@@ -412,8 +449,10 @@ export function createInterpreter(
     if (status === 'done') return halt()
     const states = [...toInvoke].sort(byDocumentOrder)
     toInvoke.clear()
-    for (const s of states)
-      if (configuration.has(s)) for (const inv of s.invokes) startActor(s, inv.id, inv.config)
+    for (const s of states) {
+      if (!configuration.has(s)) continue
+      for (const inv of s.invokes) startActor(s, inv.id, inv.config)
+    }
   }
 
   function startActor(node: Node, id: string, config: InvokeConfig) {
@@ -625,7 +664,7 @@ export function createInterpreter(
     return toExit
   }
 
-  function enterStates(enabled: Transition[]) {
+  function statesToEnter(enabled: Transition[]) {
     const toEnter = new Set<Node>()
     for (const t of enabled) {
       for (const s of t.targets) addDescendantStatesToEnter(s, toEnter)
@@ -634,30 +673,37 @@ export function createInterpreter(
       // SCXML's domain is never parallel; a parallel root re-enters any region left out.
       if (domain === root && root.type === 'parallel') addMissingRegions(root, toEnter)
     }
-    for (const s of [...toEnter].sort(byDocumentOrder)) {
+    return toEnter
+  }
+
+  function enterStates(enabled: Transition[]) {
+    for (const s of [...statesToEnter(enabled)].sort(byDocumentOrder)) {
       if (stopped()) return
       configuration.add(s)
       activate(s)
       run(s.entry)
-      if (s.type !== 'final') continue
-      const parent = s.parent!
-      if (parent === root) {
+      if (s.type === 'final') announceFinal(s)
+    }
+  }
+
+  function announceFinal(s: Node) {
+    const parent = s.parent!
+    if (parent === root) {
+      status = 'done'
+      return
+    }
+    internalQueue.push({ type: `done.state.${parent.id}` })
+    // Appendix D checks only the grandparent; a parallel nested in a parallel needs the chain.
+    for (
+      let anc = parent.parent;
+      anc?.type === 'parallel' && isInFinalState(anc);
+      anc = anc.parent
+    ) {
+      if (anc === root) {
         status = 'done'
-        continue
+        break
       }
-      internalQueue.push({ type: `done.state.${parent.id}` })
-      // Appendix D checks only the grandparent; a parallel nested in a parallel needs the chain.
-      for (
-        let anc = parent.parent;
-        anc?.type === 'parallel' && isInFinalState(anc);
-        anc = anc.parent
-      ) {
-        if (anc === root) {
-          status = 'done'
-          break
-        }
-        internalQueue.push({ type: `done.state.${anc.id}` })
-      }
+      internalQueue.push({ type: `done.state.${anc.id}` })
     }
   }
 
@@ -720,80 +766,118 @@ export function createInterpreter(
   return interpreter
 }
 
-function build(config: MachineConfig): Node {
-  const byId = new Map<string, Node>()
-  const pending: [Node, StateConfig][] = []
-  let order = 0
+interface BuildState {
+  byId: Map<string, Node>
+  pending: [Node, StateConfig][]
+  order: number
+}
 
-  function node(cfg: StateConfig, key: string | undefined, parent: Node | undefined): Node {
-    if (key?.includes('.')) throw new Error(`State key "${key}" cannot contain "."`)
-    const id = parent?.id ? `${parent.id}.${key}` : (key ?? '')
-    const keys = Object.keys(cfg.states ?? {})
-    const n: Node = {
-      id,
-      type: cfg.type ?? (keys.length ? 'compound' : parent ? 'atomic' : 'compound'),
-      parent,
-      children: [],
-      order: order++,
-      entry: cfg.entry ?? [],
-      exit: cfg.exit ?? [],
-      transitions: [],
-      delays: Object.keys(cfg.after ?? {}),
-      invokes: (cfg.invoke ?? []).map((config, i) => ({
-        id: config.id ?? `${id || '(root)'}:invocation[${i}]`,
-        config,
-      })),
-    }
-    if (n.type === 'history') n.history = cfg.history ?? 'shallow'
-    byId.set(id, n)
-    n.children = keys.map(k => node(cfg.states![k]!, k, n))
-    if (n.type === 'compound') {
-      const initial = cfg.initial ?? keys.find(k => cfg.states![k]!.type !== 'history')
-      n.initial = n.children.find(c => c.id.split('.').pop() === initial)
-      if (!n.initial) throw new Error(`State "${id || '(root)'}" has no initial state "${initial}"`)
-      if (n.initial.type === 'history' && !cfg.states![initial!]!.target)
-        throw new Error(`State "${id || '(root)'}": an initial history state needs a target`)
-    }
-    pending.push([n, cfg])
-    return n
+const nodeTypeOf = (cfg: StateConfig, hasStates: boolean, parent: Node | undefined) =>
+  cfg.type ?? (hasStates ? 'compound' : parent ? 'atomic' : 'compound')
+
+const invokesOf = (cfg: StateConfig, id: string) =>
+  (cfg.invoke ?? []).map((config, i) => ({
+    id: config.id ?? `${id || '(root)'}:invocation[${i}]`,
+    config,
+  }))
+
+function setInitial(n: Node, cfg: StateConfig, keys: string[]) {
+  const id = n.id
+  const initial = cfg.initial ?? keys.find(k => cfg.states![k]!.type !== 'history')
+  n.initial = n.children.find(c => c.id.split('.').pop() === initial)
+  if (!n.initial) throw new Error(`State "${id || '(root)'}" has no initial state "${initial}"`)
+  if (n.initial.type === 'history' && !cfg.states![initial!]!.target)
+    throw new Error(`State "${id || '(root)'}": an initial history state needs a target`)
+}
+
+function assertKey(key: string | undefined) {
+  if (key?.includes('.')) throw new Error(`State key "${key}" cannot contain "."`)
+}
+
+function buildNode(
+  b: BuildState,
+  cfg: StateConfig,
+  key: string | undefined,
+  parent: Node | undefined,
+): Node {
+  assertKey(key)
+  const id = parent?.id ? `${parent.id}.${key}` : (key ?? '')
+  const keys = Object.keys(cfg.states ?? {})
+  const n: Node = {
+    id,
+    type: nodeTypeOf(cfg, keys.length > 0, parent),
+    parent,
+    children: [],
+    order: b.order++,
+    entry: cfg.entry ?? [],
+    exit: cfg.exit ?? [],
+    transitions: [],
+    delays: Object.keys(cfg.after ?? {}),
+    invokes: invokesOf(cfg, id),
   }
+  if (n.type === 'history') n.history = cfg.history ?? 'shallow'
+  b.byId.set(id, n)
+  n.children = keys.map(k => buildNode(b, cfg.states![k]!, k, n))
+  if (n.type === 'compound') setInitial(n, cfg, keys)
+  b.pending.push([n, cfg])
+  return n
+}
 
-  const resolve = (from: Node, target: string | string[] | undefined) =>
-    [target ?? []].flat().map(path => {
-      const t = byId.get(path)
-      if (!t) throw new Error(`State "${from.id}" targets unknown state "${path}"`)
-      return t
-    })
+function resolveTargets(
+  byId: Map<string, Node>,
+  from: Node,
+  target: string | string[] | undefined,
+): Node[] {
+  return [target ?? []].flat().map(path => {
+    const t = byId.get(path)
+    if (!t) throw new Error(`State "${from.id}" targets unknown state "${path}"`)
+    return t
+  })
+}
 
-  const root = node(config, undefined, undefined)
-  for (const [n, cfg] of pending) {
-    const make = (event: string | undefined, t: TransitionConfig): Transition => ({
-      source: n,
-      event,
-      targets: resolve(n, t.target),
-      guard: t.guard,
-      actions: t.actions ?? [],
-      reenter: t.reenter ?? false,
-    })
-    for (const [event, ts] of Object.entries(cfg.on ?? {}))
-      for (const t of [ts].flat()) n.transitions.push(make(event, t))
-    for (const t of cfg.always ?? []) n.transitions.push(make(undefined, t))
-    for (const [ms, ts] of Object.entries(cfg.after ?? {}))
-      for (const t of [ts].flat()) n.transitions.push(make(afterEvent(ms, n), t))
-    for (const { id, config: inv } of n.invokes) {
-      if (inv.onDone) n.transitions.push(make(`xstate.done.actor.${id}`, inv.onDone))
-      if (inv.onError) n.transitions.push(make(`xstate.error.actor.${id}`, inv.onError))
-    }
-    if (n.type === 'history')
-      n.fallback = transition(
-        n,
-        undefined,
-        cfg.target
-          ? resolve(n, cfg.target)
-          : n.parent!.type === 'parallel'
-            ? n.parent!.children.filter(isState)
-            : [n.parent!.initial!],
-      )
+type Invocation = Node['invokes'][number]
+type Described = readonly [string | undefined, TransitionConfig]
+
+const described = (
+  entries: [string, TransitionConfig | TransitionConfig[]][],
+  nameOf: (key: string) => string,
+): Described[] => entries.flatMap(([key, ts]) => [ts].flat().map(t => [nameOf(key), t] as const))
+
+const invokeTransitions = ({ id, config }: Invocation): Described[] => [
+  ...(config.onDone ? [[`xstate.done.actor.${id}`, config.onDone] as const] : []),
+  ...(config.onError ? [[`xstate.error.actor.${id}`, config.onError] as const] : []),
+]
+
+function addTransitions(byId: Map<string, Node>, n: Node, cfg: StateConfig) {
+  const make = (event: string | undefined, t: TransitionConfig): Transition => ({
+    source: n,
+    event,
+    targets: resolveTargets(byId, n, t.target),
+    guard: t.guard,
+    actions: t.actions ?? [],
+    reenter: t.reenter ?? false,
+  })
+  const listed: Described[] = [
+    ...described(Object.entries(cfg.on ?? {}), key => key),
+    ...(cfg.always ?? []).map(t => [undefined, t] as const),
+    ...described(Object.entries(cfg.after ?? {}), ms => afterEvent(ms, n)),
+    ...n.invokes.flatMap(invokeTransitions),
+  ]
+  for (const [event, t] of listed) n.transitions.push(make(event, t))
+}
+
+function historyFallback(byId: Map<string, Node>, n: Node, cfg: StateConfig): Transition {
+  const parent = n.parent!
+  const defaults = parent.type === 'parallel' ? parent.children.filter(isState) : [parent.initial!]
+  return transition(n, undefined, cfg.target ? resolveTargets(byId, n, cfg.target) : defaults)
+}
+
+function build(config: MachineConfig): Node {
+  const b: BuildState = { byId: new Map<string, Node>(), pending: [], order: 0 }
+  const root = buildNode(b, config, undefined, undefined)
+  for (const [n, cfg] of b.pending) {
+    addTransitions(b.byId, n, cfg)
+    if (n.type === 'history') n.fallback = historyFallback(b.byId, n, cfg)
   }
   return root
 }

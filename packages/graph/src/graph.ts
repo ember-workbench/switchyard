@@ -52,59 +52,81 @@ export type MachineClass = (abstract new (...args: never[]) => Machine<unknown>)
   toConfig(): MachineConfig
 }
 
+const stateType = (cfg: StateConfig, keys: string[], id: string): StateType =>
+  cfg.type ?? (keys.length || !id ? 'compound' : 'atomic')
+
+const childId = (id: string, key: string) => (id ? `${id}.${key}` : key)
+
+/** A compound state's initial child, by id: the first child that is not a history state. */
+function initialOf(cfg: StateConfig, keys: string[], id: string): string | undefined {
+  const initial = cfg.initial ?? keys.find(k => cfg.states![k]!.type !== 'history')
+  return initial ? childId(id, initial) : undefined
+}
+
+function transitionOf(id: string, event: string, t: TransitionConfig): GraphTransition {
+  const actions = (t.actions ?? []).map(a => a.name).filter(a => a && a !== event)
+  const guard = t.guard?.name || undefined
+  const target = [t.target ?? []].flat()[0]
+  return {
+    source: id,
+    ...(target !== undefined ? { target } : {}),
+    event,
+    ...(guard ? { guard } : {}),
+    actions,
+    label: `${event}${guard ? ` [${guard}]` : ''}${actions.length ? ` / ${actions.join(', ')}` : ''}`,
+  }
+}
+
+const delayEvent = (ms: string) => (/^\d+$/.test(ms) ? `after ${ms}ms` : `after ${ms}`)
+
+/** The transitions a state config declares, in document order: `on`, `always`, `after`, invokes. */
+function transitionsOf(cfg: StateConfig, id: string, invokeIds: string[]): GraphTransition[] {
+  const events: [string, TransitionConfig][] = []
+  for (const [event, ts] of Object.entries(cfg.on ?? {}))
+    for (const t of [ts].flat()) events.push([event, t])
+  for (const t of cfg.always ?? []) events.push(['always', t])
+  for (const [ms, ts] of Object.entries(cfg.after ?? {}))
+    for (const t of [ts].flat()) events.push([delayEvent(ms), t])
+  ;(cfg.invoke ?? []).forEach((inv, i) => {
+    if (inv.onDone) events.push([`done: ${invokeIds[i]}`, inv.onDone])
+    if (inv.onError) events.push([`error: ${invokeIds[i]}`, inv.onError])
+  })
+  return events.map(([event, t]) => transitionOf(id, event, t))
+}
+
+function walk(
+  cfg: StateConfig,
+  key: string,
+  id: string,
+  transitions: GraphTransition[],
+): GraphState {
+  const keys = Object.keys(cfg.states ?? {})
+  const type = stateType(cfg, keys, id)
+  const state: GraphState = {
+    id,
+    key,
+    type,
+    entry: (cfg.entry ?? []).map(a => a.name),
+    exit: (cfg.exit ?? []).map(a => a.name),
+    invoke: (cfg.invoke ?? []).map((inv, i) => inv.id ?? `${id || '(root)'}:invocation[${i}]`),
+    children: [],
+  }
+  if (type === 'history') state.history = cfg.history ?? 'shallow'
+  if (type === 'compound' && keys.length) {
+    const initial = initialOf(cfg, keys, id)
+    if (initial) state.initial = initial
+  }
+  transitions.push(...transitionsOf(cfg, id, state.invoke))
+  state.children = keys.map(k => walk(cfg.states![k]!, k, childId(id, k), transitions))
+  return state
+}
+
 /** The graph of a Machine class, or of a plain interpreter config. */
 export function toGraph(input: MachineClass | MachineConfig, name?: string): Graph {
   const isClass = isFunction(input)
   const config = isClass ? input.toConfig() : input
   const transitions: GraphTransition[] = []
-
-  const walk = (cfg: StateConfig, key: string, id: string): GraphState => {
-    const keys = Object.keys(cfg.states ?? {})
-    const type: StateType = cfg.type ?? (keys.length || !id ? 'compound' : 'atomic')
-    const child = (k: string) => (id ? `${id}.${k}` : k)
-    const state: GraphState = {
-      id,
-      key,
-      type,
-      entry: (cfg.entry ?? []).map(a => a.name),
-      exit: (cfg.exit ?? []).map(a => a.name),
-      invoke: (cfg.invoke ?? []).map((inv, i) => inv.id ?? `${id || '(root)'}:invocation[${i}]`),
-      children: [],
-    }
-    if (type === 'history') state.history = cfg.history ?? 'shallow'
-    if (type === 'compound' && keys.length) {
-      const initial = cfg.initial ?? keys.find(k => cfg.states![k]!.type !== 'history')
-      if (initial) state.initial = child(initial)
-    }
-
-    const add = (event: string, t: TransitionConfig) => {
-      const actions = (t.actions ?? []).map(a => a.name).filter(a => a && a !== event)
-      const guard = t.guard?.name || undefined
-      const target = [t.target ?? []].flat()[0]
-      transitions.push({
-        source: id,
-        ...(target !== undefined ? { target } : {}),
-        event,
-        ...(guard ? { guard } : {}),
-        actions,
-        label: `${event}${guard ? ` [${guard}]` : ''}${actions.length ? ` / ${actions.join(', ')}` : ''}`,
-      })
-    }
-    for (const [event, ts] of Object.entries(cfg.on ?? {}))
-      for (const t of [ts].flat()) add(event, t)
-    for (const t of cfg.always ?? []) add('always', t)
-    for (const [ms, ts] of Object.entries(cfg.after ?? {}))
-      for (const t of [ts].flat()) add(/^\d+$/.test(ms) ? `after ${ms}ms` : `after ${ms}`, t)
-    ;(cfg.invoke ?? []).forEach((inv, i) => {
-      if (inv.onDone) add(`done: ${state.invoke[i]}`, inv.onDone)
-      if (inv.onError) add(`error: ${state.invoke[i]}`, inv.onError)
-    })
-
-    state.children = keys.map(k => walk(cfg.states![k]!, k, child(k)))
-    return state
-  }
-
-  const root = walk(config, '', '')
+  const root = walk(config, '', '', transitions)
   return { name: name ?? (isClass ? input.name : 'machine'), root, transitions }
 }
 
@@ -141,29 +163,37 @@ export function describeInterface(
   name?: string,
 ): MachineInterface {
   const graph = toGraph(input, name)
-  const events = new Map<string, string[]>()
-  const guards = new Set<string>()
-  const actions: MachineInterface['actions'] = []
-  for (const t of graph.transitions) {
-    if (t.guard) guards.add(t.guard)
-    if (internal(t.event)) {
-      for (const a of t.actions)
-        actions.push({ name: a, on: `${t.event} in ${t.source || '(root)'}` })
-      continue
-    }
-    events.set(t.event, [...(events.get(t.event) ?? []), t.source || '*'])
-  }
-  for (const s of states(graph)) {
-    for (const a of s.entry) actions.push({ name: a, on: `entry ${s.id || '(root)'}` })
-    for (const a of s.exit) actions.push({ name: a, on: `exit ${s.id || '(root)'}` })
-  }
+  const all = states(graph)
   return {
     name: graph.name,
-    events: [...events].map(([n, from]) => ({ name: n, from })),
-    guards: [...guards],
-    actions,
-    invokes: states(graph).flatMap(s => s.invoke.map(id => ({ id, state: s.id }))),
+    events: eventsOf(graph),
+    guards: [...new Set(graph.transitions.flatMap(t => (t.guard ? [t.guard] : [])))],
+    actions: [...internalActions(graph), ...stateActions(all)],
+    invokes: all.flatMap(s => s.invoke.map(id => ({ id, state: s.id }))),
   }
+}
+
+function eventsOf(graph: Graph): MachineInterface['events'] {
+  const events = new Map<string, string[]>()
+  for (const t of graph.transitions) {
+    if (internal(t.event)) continue
+    events.set(t.event, [...(events.get(t.event) ?? []), t.source || '*'])
+  }
+  return [...events].map(([name, from]) => ({ name, from }))
+}
+
+/** Actions of eventless, delayed and invoke transitions. */
+function internalActions(graph: Graph): MachineInterface['actions'] {
+  return graph.transitions
+    .filter(t => internal(t.event))
+    .flatMap(t => t.actions.map(a => ({ name: a, on: `${t.event} in ${t.source || '(root)'}` })))
+}
+
+function stateActions(all: GraphState[]): MachineInterface['actions'] {
+  return all.flatMap(s => [
+    ...s.entry.map(a => ({ name: a, on: `entry ${s.id || '(root)'}` })),
+    ...s.exit.map(a => ({ name: a, on: `exit ${s.id || '(root)'}` })),
+  ])
 }
 
 /** One machine in the live actor tree that {@link topology} returns. */

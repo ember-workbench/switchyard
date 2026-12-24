@@ -23,6 +23,12 @@ tester.run('no-unreachable-state', plugin.rules['no-unreachable-state'], {
       @transition({ from: FetchState.Loading, to: FetchState.Done }) resolve() {}
       @invoke(FetchState.Loading, { onError: FetchState.Lost }) async load() {}
     }`,
+    // `onDone` and `onError` also target a state.
+    `${states}
+    class Fetch extends Machine {
+      @transition({ from: FetchState.Idle, to: FetchState.Loading }) fetch() {}
+      @invoke(FetchState.Loading, { onDone: FetchState.Done, onError: history(FetchState.Lost) }) async load() {}
+    }`,
     // An enum no machine in the file uses may be used elsewhere: no report.
     states,
   ],

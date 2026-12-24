@@ -1,6 +1,5 @@
 export {
   fromXState,
-  toClassSource,
   toXState,
   type Implementations,
   type XStateAction,
@@ -9,6 +8,7 @@ export {
   type XStateTransition,
   type XStateTransitions,
 } from './xstate.js'
+export { toClassSource } from './class-source.js'
 export { fromScxml, toScxml, type ScxmlImplementations } from './scxml.js'
 export {
   toDrizzle,

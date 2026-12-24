@@ -252,44 +252,221 @@ interface Compiled {
   events: Map<string, string>
 }
 
-function compile(ctor: typeof Machine, self: object | undefined): Compiled {
-  const decorations = decorationsOf(ctor)
-  const delays: Record<string, () => number> = {}
-  const events = new Map<string, string>()
-  // A decorated `stop` or `send` would replace the machine's own: `machine(owner, m)` stops a
-  // machine by calling `stop()`, and every event goes through `send()`.
+/** What the decoration handlers share while one machine compiles. */
+interface CompileContext {
+  ctor: typeof Machine
+  self: object | undefined
+  name: string
+  paths: Map<State, string[]>
+  nodes: Map<string, StateConfig>
+  config: MachineConfig
+  root: Compiled['root']
+  delays: Record<string, () => number>
+  events: Map<string, string>
+}
+
+// A decorated `stop` or `send` would replace the machine's own: `machine(owner, m)` stops a
+// machine by calling `stop()`, and every event goes through `send()`.
+function assertNoReserved(ctor: typeof Machine, decorations: Decoration[]): void {
   const reserved = Object.getOwnPropertyNames(Machine.prototype)
   for (const d of decorations)
     if (reserved.includes(d.key))
       throw new Error(
         `${ctor.name}: "${d.key}" is part of the Machine API; rename the decorated method`,
       )
+}
+
+function regionsOf(
+  s: State,
+  path: string,
+  nodes: Map<string, StateConfig>,
+  tree: (states: EnumClass<State>, prefix: string) => Record<string, StateConfig>,
+): Record<string, StateConfig> {
+  return Object.fromEntries(
+    Object.entries(s.regions ?? {}).map(([k, e]) => {
+      const region: StateConfig = { states: tree(e, `${path}.${k}`) }
+      nodes.set(`${path}.${k}`, region)
+      return [k, region]
+    }),
+  )
+}
+
+function stateTree(
+  states: EnumClass<State>,
+  prefix: string,
+  paths: Map<State, string[]>,
+  nodes: Map<string, StateConfig>,
+): Record<string, StateConfig> {
+  const tree = (e: EnumClass<State>, p: string) => stateTree(e, p, paths, nodes)
+  const out: Record<string, StateConfig> = {}
+  for (const s of states.values as State[]) {
+    const path = prefix ? `${prefix}.${s.value}` : s.value
+    paths.set(s, [...(paths.get(s) ?? []), path])
+    const node: StateConfig = s.final ? { type: 'final' } : {}
+    if (s.children) node.states = tree(s.children, path)
+    if (s.regions) {
+      node.type = 'parallel'
+      node.states = regionsOf(s, path, nodes, tree)
+    }
+    if (s.history) node.states!['$history'] = { type: 'history', history: s.history }
+    nodes.set(path, node)
+    out[s.value] = node
+  }
+  return out
+}
+
+function pathOf(c: CompileContext, s: State, region: string | undefined): string {
+  const all = (c.paths.get(s) ?? []).filter(
+    p => !region || p === region || p.startsWith(`${region}.`),
+  )
+  if (all.length === 1) return all[0]!
+  if (!all.length)
+    throw new Error(
+      `${c.name}: ${describe(s)} is not one of its states${region ? ` in region "${region}"` : ''}`,
+    )
+  throw new Error(
+    `${c.name}: ${describe(s)} is in regions ${all.map(p => p.split('.')[0]).join(', ')}; name one with { in }`,
+  )
+}
+
+const nodeAt = (c: CompileContext, path: string) => c.nodes.get(path)!
+
+function guardOf(c: CompileContext, ref: GuardRef): (e: EventObject) => boolean {
+  const { self } = c
+  if (isFunction(ref)) return named(() => Boolean(self && ref(self as never)), guardLabel(ref))
+  if (isString(ref)) {
+    if (!(ref in c.ctor.prototype))
+      throw new Error(`${c.name}: guard "${ref}" is not a getter on the class`)
+    return named(() => Boolean((self as Record<string, unknown> | undefined)?.[ref]), ref)
+  }
+  if ('and' in ref) {
+    const gs = ref.and.map(g => guardOf(c, g))
+    return named(e => gs.every(g => g(e)), gs.map(g => g.name).join(' && '))
+  }
+  if ('or' in ref) {
+    const gs = ref.or.map(g => guardOf(c, g))
+    return named(e => gs.some(g => g(e)), gs.map(g => g.name).join(' || '))
+  }
+  const g = guardOf(c, ref.not)
+  return named(e => !g(e), `!${g.name}`)
+}
+
+const callOf = (c: CompileContext, key: string): Action =>
+  named(() => void (c.self as unknown as Record<string, () => unknown>)?.[key]?.(), key)
+
+function targetOf(c: CompileContext, options: TransitionOptions): string | undefined {
+  const { to } = options
+  if (to instanceof HistoryTarget) return `${pathOf(c, to.state, options.in)}.$history`
+  return to ? pathOf(c, to, options.in) : undefined
+}
+
+function transitionConfig(
+  c: CompileContext,
+  options: TransitionOptions,
+  action: Action,
+): TransitionConfig {
+  const target = targetOf(c, options)
+  return {
+    ...(target ? { target } : {}),
+    ...(options.guard ? { guard: guardOf(c, options.guard) } : {}),
+    ...(options.reenter ? { reenter: true } : {}),
+    actions: [action],
+  }
+}
+
+// No `from`: every state handles it. In a parallel machine that means every state of one
+// region (`in`, or the target's); sourcing it on the root would exit and reset every region.
+function sourcesOf(c: CompileContext, options: TransitionOptions): StateConfig[] {
+  if (options.from) return [options.from].flat().map(s => nodeAt(c, pathOf(c, s, options.in)))
+  if (!Array.isArray(c.root)) return [c.config]
+  const to = options.to instanceof HistoryTarget ? options.to.state : options.to
+  const region = options.in ?? (to ? pathOf(c, to, undefined).split('.')[0] : undefined)
+  return [region ? nodeAt(c, region) : c.config]
+}
+
+type DecorationOf<K extends Decoration['kind']> = Decoration & { kind: K }
+
+function addTransition(c: CompileContext, d: DecorationOf<'transition'>): void {
+  const action: Action = named(event => {
+    const result = d.body.apply(c.self, (event['args'] as unknown[]) ?? [])
+    if (dev && isFunction((result as Promise<unknown>)?.then))
+      console.warn(message('asyncEvent')(c.name, d.key))
+  }, d.key)
+  for (const node of sourcesOf(c, d.options)) {
+    const on = (node.on ??= {})
+    const event = d.options.event ?? d.key
+    c.events.set(d.key, event)
+    on[event] = [...[on[event] ?? []].flat(), transitionConfig(c, d.options, action)]
+  }
+}
+
+function addAlways(c: CompileContext, d: DecorationOf<'always'>): void {
+  for (const node of sourcesOf(c, d.options))
+    (node.always ??= []).push(transitionConfig(c, d.options, callOf(c, d.key)))
+}
+
+function addEntryOrExit(c: CompileContext, d: DecorationOf<'entry' | 'exit'>): void {
+  const node = nodeAt(c, pathOf(c, d.state, d.in))
+  ;(node[d.kind] ??= []).push(callOf(c, d.key))
+}
+
+function addAfter(c: CompileContext, d: DecorationOf<'after'>): void {
+  if (isString(d.ms)) {
+    const getter = d.ms
+    if (!(getter in c.ctor.prototype))
+      throw new Error(`${c.name}: delay "${getter}" is not a getter on the class`)
+    c.delays[getter] = () => Number((c.self as Record<string, unknown> | undefined)?.[getter])
+  }
+  for (const node of sourcesOf(c, d.options)) {
+    const after = (node.after ??= {})
+    after[d.ms] = [...[after[d.ms] ?? []].flat(), transitionConfig(c, d.options, callOf(c, d.key))]
+  }
+}
+
+function addInvoke(c: CompileContext, d: DecorationOf<'invoke'>): void {
+  const { onDone, onError, systemId, in: region } = d.invoke
+  let child: Machine<unknown> | undefined
+  const invocation: InvokeConfig = {
+    id: d.invoke.id ?? d.key,
+    src: ({ signal }) => {
+      const result = (c.self as Record<string, (s: AbortSignal) => unknown> | undefined)?.[d.key]?.(
+        signal,
+      )
+      if (!(result instanceof Machine))
+        return configured.track && result instanceof Promise ? configured.track(result) : result
+      child = result
+      return Machine[INTERNAL].adopt(c.self as Machine<unknown>, child, systemId, invocation.id!)
+    },
+    output: () => (child as { output?: unknown } | undefined)?.output,
+    ...(onDone ? { onDone: { target: pathOf(c, onDone, region) } } : {}),
+    ...(onError ? { onError: { target: pathOf(c, onError, region) } } : {}),
+  }
+  ;(nodeAt(c, pathOf(c, d.state, region)).invoke ??= []).push(invocation)
+}
+
+function addDecoration(c: CompileContext, d: Decoration): void {
+  switch (d.kind) {
+    case 'transition':
+      return addTransition(c, d)
+    case 'always':
+      return addAlways(c, d)
+    case 'entry':
+    case 'exit':
+      return addEntryOrExit(c, d)
+    case 'after':
+      return addAfter(c, d)
+    case 'invoke':
+      return addInvoke(c, d)
+    case 'region':
+      return
+  }
+}
+
+function compile(ctor: typeof Machine, self: object | undefined): Compiled {
+  const decorations = decorationsOf(ctor)
+  assertNoReserved(ctor, decorations)
   const paths = new Map<State, string[]>()
   const nodes = new Map<string, StateConfig>()
-
-  function tree(states: EnumClass<State>, prefix: string): Record<string, StateConfig> {
-    const out: Record<string, StateConfig> = {}
-    for (const s of states.values as State[]) {
-      const path = prefix ? `${prefix}.${s.value}` : s.value
-      paths.set(s, [...(paths.get(s) ?? []), path])
-      const node: StateConfig = s.final ? { type: 'final' } : {}
-      if (s.children) node.states = tree(s.children, path)
-      if (s.regions) {
-        node.type = 'parallel'
-        node.states = Object.fromEntries(
-          Object.entries(s.regions).map(([k, e]) => {
-            const region: StateConfig = { states: tree(e, `${path}.${k}`) }
-            nodes.set(`${path}.${k}`, region)
-            return [k, region]
-          }),
-        )
-      }
-      if (s.history) node.states!['$history'] = { type: 'history', history: s.history }
-      nodes.set(path, node)
-      out[s.value] = node
-    }
-    return out
-  }
 
   const regions = decorations.filter(d => d.kind === 'region')
   let config: MachineConfig
@@ -298,158 +475,58 @@ function compile(ctor: typeof Machine, self: object | undefined): Compiled {
     root = regions.map(r => [r.key, r.states])
     config = {
       type: 'parallel',
-      states: Object.fromEntries(root.map(([k, s]) => [k, { states: tree(s, k) }])),
+      states: Object.fromEntries(
+        root.map(([k, s]) => [k, { states: stateTree(s, k, paths, nodes) }]),
+      ),
     }
     for (const [k] of root) nodes.set(k, config.states![k]!)
   } else {
     root = rootEnum(ctor, decorations)
-    config = { states: tree(root, '') }
+    config = { states: stateTree(root, '', paths, nodes) }
   }
   nodes.set('', config)
 
-  const name = ctor.name
-  const pathOf = (s: State, region: string | undefined): string => {
-    const all = (paths.get(s) ?? []).filter(
-      p => !region || p === region || p.startsWith(`${region}.`),
-    )
-    if (all.length === 1) return all[0]!
-    if (!all.length)
-      throw new Error(
-        `${name}: ${describe(s)} is not one of its states${region ? ` in region "${region}"` : ''}`,
-      )
-    throw new Error(
-      `${name}: ${describe(s)} is in regions ${all.map(p => p.split('.')[0]).join(', ')}; name one with { in }`,
-    )
+  const c: CompileContext = {
+    ctor,
+    self,
+    name: ctor.name,
+    paths,
+    nodes,
+    config,
+    root,
+    delays: {},
+    events: new Map<string, string>(),
   }
-  const nodeAt = (path: string) => nodes.get(path)!
-
-  const guardOf = (ref: GuardRef): ((e: EventObject) => boolean) => {
-    if (isFunction(ref)) return named(() => Boolean(self && ref(self as never)), guardLabel(ref))
-    if (isString(ref)) {
-      if (!(ref in ctor.prototype))
-        throw new Error(`${name}: guard "${ref}" is not a getter on the class`)
-      return named(() => Boolean((self as Record<string, unknown> | undefined)?.[ref]), ref)
-    }
-    if ('and' in ref) {
-      const gs = ref.and.map(guardOf)
-      return named(e => gs.every(g => g(e)), gs.map(g => g.name).join(' && '))
-    }
-    if ('or' in ref) {
-      const gs = ref.or.map(guardOf)
-      return named(e => gs.some(g => g(e)), gs.map(g => g.name).join(' || '))
-    }
-    const g = guardOf(ref.not)
-    return named(e => !g(e), `!${g.name}`)
-  }
-
-  const call = (key: string): Action =>
-    named(() => void (self as unknown as Record<string, () => unknown>)?.[key]?.(), key)
-
-  const transitionConfig = (options: TransitionOptions, action: Action): TransitionConfig => {
-    const { to } = options
-    const target =
-      to instanceof HistoryTarget
-        ? `${pathOf(to.state, options.in)}.$history`
-        : to
-          ? pathOf(to, options.in)
-          : undefined
-    return {
-      ...(target ? { target } : {}),
-      ...(options.guard ? { guard: guardOf(options.guard) } : {}),
-      ...(options.reenter ? { reenter: true } : {}),
-      actions: [action],
-    }
-  }
-
-  // No `from`: every state handles it. In a parallel machine that means every state of one
-  // region (`in`, or the target's); sourcing it on the root would exit and reset every region.
-  const sources = (options: TransitionOptions): StateConfig[] => {
-    if (options.from) return [options.from].flat().map(s => nodeAt(pathOf(s, options.in)))
-    if (!Array.isArray(root)) return [config]
-    const to = options.to instanceof HistoryTarget ? options.to.state : options.to
-    const region = options.in ?? (to ? pathOf(to, undefined).split('.')[0] : undefined)
-    return [region ? nodeAt(region) : config]
-  }
-
-  for (const d of decorations) {
-    if (d.kind === 'transition') {
-      const action: Action = named(event => {
-        const result = d.body.apply(self, (event['args'] as unknown[]) ?? [])
-        if (dev && isFunction((result as Promise<unknown>)?.then))
-          console.warn(message('asyncEvent')(name, d.key))
-      }, d.key)
-      for (const node of sources(d.options)) {
-        const on = (node.on ??= {})
-        const event = d.options.event ?? d.key
-        events.set(d.key, event)
-        on[event] = [...[on[event] ?? []].flat(), transitionConfig(d.options, action)]
-      }
-    } else if (d.kind === 'always') {
-      for (const node of sources(d.options))
-        (node.always ??= []).push(transitionConfig(d.options, call(d.key)))
-    } else if (d.kind === 'entry' || d.kind === 'exit') {
-      const node = nodeAt(pathOf(d.state, d.in))
-      ;(node[d.kind] ??= []).push(call(d.key))
-    } else if (d.kind === 'after') {
-      if (isString(d.ms)) {
-        const getter = d.ms
-        if (!(getter in ctor.prototype))
-          throw new Error(`${name}: delay "${getter}" is not a getter on the class`)
-        delays[getter] = () => Number((self as Record<string, unknown> | undefined)?.[getter])
-      }
-      for (const node of sources(d.options)) {
-        const after = (node.after ??= {})
-        after[d.ms] = [...[after[d.ms] ?? []].flat(), transitionConfig(d.options, call(d.key))]
-      }
-    } else if (d.kind === 'invoke') {
-      const { onDone, onError, systemId, in: region } = d.invoke
-      let child: Machine<unknown> | undefined
-      const invocation: InvokeConfig = {
-        id: d.invoke.id ?? d.key,
-        src: ({ signal }) => {
-          const result = (self as Record<string, (s: AbortSignal) => unknown> | undefined)?.[
-            d.key
-          ]?.(signal)
-          if (!(result instanceof Machine))
-            return configured.track && result instanceof Promise ? configured.track(result) : result
-          child = result
-          return Machine[INTERNAL].adopt(self as Machine<unknown>, child, systemId, invocation.id!)
-        },
-        output: () => (child as { output?: unknown } | undefined)?.output,
-        ...(onDone ? { onDone: { target: pathOf(onDone, region) } } : {}),
-        ...(onError ? { onError: { target: pathOf(onError, region) } } : {}),
-      }
-      ;(nodeAt(pathOf(d.state, region)).invoke ??= []).push(invocation)
-    }
-  }
-  return { config, paths, root, delays, events }
+  for (const d of decorations) addDecoration(c, d)
+  return { config, paths, root, delays: c.delays, events: c.events }
 }
+
+const enumOf = (s: State | HistoryTarget | undefined) => {
+  const state = s instanceof HistoryTarget ? s.state : s
+  return state ? [state.constructor as unknown as EnumClass<State>] : []
+}
+
+function enumsOf(d: Decoration): EnumClass<State>[] {
+  if (d.kind === 'entry' || d.kind === 'exit') return enumOf(d.state)
+  if (d.kind === 'invoke') return [d.state, d.invoke.onDone, d.invoke.onError].flatMap(enumOf)
+  if ('options' in d) return [...[d.options.from ?? []].flat(), d.options.to].flatMap(enumOf)
+  return []
+}
+
+const childEnums = (s: State): EnumClass<State>[] => [
+  ...(s.children ? [s.children] : []),
+  ...Object.values(s.regions ?? {}),
+]
+
+const enumsBelow = (e: EnumClass<State>): EnumClass<State>[] =>
+  (e.values as State[]).flatMap(s => childEnums(s).flatMap(c => [c, ...enumsBelow(c)]))
 
 // The root enum is the one every other referenced enum descends from.
 function rootEnum(ctor: typeof Machine, decorations: Decoration[]): EnumClass<State> {
   if (ctor.states) return ctor.states
-  const referenced = new Set<EnumClass<State>>()
-  const add = (s: State | HistoryTarget | undefined) => {
-    const state = s instanceof HistoryTarget ? s.state : s
-    if (state) referenced.add(state.constructor as unknown as EnumClass<State>)
-  }
-  for (const d of decorations) {
-    if (d.kind === 'entry' || d.kind === 'exit') add(d.state)
-    else if (d.kind === 'invoke') [d.state, d.invoke.onDone, d.invoke.onError].forEach(add)
-    else if ('options' in d) {
-      ;[d.options.from ?? []].flat().forEach(add)
-      add(d.options.to)
-    }
-  }
-  const below = (e: EnumClass<State>): EnumClass<State>[] =>
-    (e.values as State[]).flatMap(s =>
-      [...(s.children ? [s.children] : []), ...Object.values(s.regions ?? {})].flatMap(c => [
-        c,
-        ...below(c),
-      ]),
-    )
+  const referenced = new Set(decorations.flatMap(enumsOf))
   const roots = [...referenced].filter(
-    e => ![...referenced].some(o => o !== e && below(o).includes(e)),
+    e => ![...referenced].some(o => o !== e && enumsBelow(o).includes(e)),
   )
   if (roots.length === 1) return roots[0]!
   throw new Error(
