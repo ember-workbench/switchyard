@@ -231,11 +231,13 @@ function importer(json: XStateNode, implementations: Implementations) {
     ...(n.on ? { on: mapValues(n.on, (_e, ts) => transitions(path, ts)) } : {}),
     ...(n.always ? { always: transitions(path, n.always) } : {}),
   })
+  // A key that is not a number names a delay, as in `toXState`.
+  const delayKey = (key: string) => (Number.isNaN(Number(key)) ? key : Number(key))
   const delays = (n: XStateNode, path: string): StateConfig =>
     n.after
       ? {
           after: Object.fromEntries(
-            Object.entries(n.after).map(([ms, ts]) => [Number(ms), transitions(path, ts)]),
+            Object.entries(n.after).map(([key, ts]) => [delayKey(key), transitions(path, ts)]),
           ),
         }
       : {}

@@ -185,7 +185,7 @@ describe('fromXState characterization', () => {
                   "target": "b",
                 },
               ],
-              "NaN": [
+              "slow": [
                 {
                   "target": "b",
                 },
