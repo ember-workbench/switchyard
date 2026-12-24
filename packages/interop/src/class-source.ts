@@ -4,6 +4,7 @@ import { Machine } from '@switchyard-ts/core'
 import {
   actionName,
   index,
+  joinPath,
   list,
   type XStateInvoke,
   type XStateNode,
@@ -134,7 +135,7 @@ function declareEnum(ctx: SourceContext, site: EnumSite) {
   const children: string[] = []
   const names = new Set<string>()
   for (const k of enumKeys(n)) {
-    const childPath = path ? `${path}.${k}` : k
+    const childPath = joinPath(path, k)
     const member = unique(names, pascal(k))
     ctx.exprOf.set(childPath, `${className}.${member}`)
     const { opts, child } = memberOptions(ctx, n.states![k]!, childPath)
@@ -235,6 +236,10 @@ function options(ctx: SourceContext, t: XStateTransition, site: TransitionSite) 
   return `{ ${parts.join(', ')} }`
 }
 
+/** `stop` or `media.ended` cannot be the method's name; the method says which event it sends. */
+const methodOf = (event: string) =>
+  isIdentifier(event) && !reserved.has(event) ? event : `on${pascal(event)}`
+
 function addEvent(ctx: SourceContext, t: XStateTransition, at: { event: string; path: string }) {
   const { event, path } = at
   const opts = options(ctx, t, {
@@ -243,8 +248,7 @@ function addEvent(ctx: SourceContext, t: XStateTransition, at: { event: string; 
   })
   if (!opts) return
   ctx.imports.add('transition')
-  // `stop` or `media.ended` cannot be the method's name; the method says which event it sends.
-  const method = isIdentifier(event) && !reserved.has(event) ? event : `on${pascal(event)}`
+  const method = methodOf(event)
   const decorator = method === event ? opts : opts.replace('{ ', () => `{ event: ${str(event)}, `)
   ctx.events.set(method, [...(ctx.events.get(method) ?? []), `  @transition(${decorator})`])
   const body = ctx.bodies.get(method) ?? ctx.bodies.set(method, new Set()).get(method)!
@@ -256,6 +260,12 @@ function walkOn(ctx: SourceContext, n: XStateNode, path: string) {
     for (const t of transitionsOf(ts)) addEvent(ctx, t, { event, path })
 }
 
+/** Adds the method of an eventless or delayed transition. */
+function addStep(ctx: SourceContext, base: string, decorator: string, t: XStateTransition) {
+  const { actions } = addMember(ctx, base, { base, suffix: '' }, () => decorator)
+  for (const a of list(t.actions)) actions.add(actionName(a))
+}
+
 function walkAlways(ctx: SourceContext, n: XStateNode, path: string) {
   transitionsOf(n.always).forEach((t, i) => {
     const opts = options(ctx, t, {
@@ -265,9 +275,15 @@ function walkAlways(ctx: SourceContext, n: XStateNode, path: string) {
     if (!opts) return
     ctx.imports.add('always')
     const base = `always${pascal(path || 'root')}${i || ''}`
-    const member = addMember(ctx, base, { base, suffix: '' }, () => `@always(${opts})`)
-    for (const a of list(t.actions)) member.actions.add(actionName(a))
+    addStep(ctx, base, `@always(${opts})`, t)
   })
+}
+
+/** A key that is not a number names a delay: a getter, as `@after('getterName')` reads it. */
+function delayOf(ctx: SourceContext, key: string) {
+  if (/^\d+$/.test(key)) return key
+  ctx.delays.add(key)
+  return str(key)
 }
 
 function walkAfter(ctx: SourceContext, n: XStateNode, path: string) {
@@ -279,13 +295,9 @@ function walkAfter(ctx: SourceContext, n: XStateNode, path: string) {
       })
       if (!opts) continue
       ctx.imports.add('after')
-      // A key that isn't a number names a delay: a getter, as `@after('getterName')` reads it.
-      const isNumber = /^\d+$/.test(ms)
-      if (!isNumber) ctx.delays.add(ms)
-      const delay = isNumber ? ms : str(ms)
       const base = `after${pascal(ms)}${pascal(path || 'root')}`
-      const member = addMember(ctx, base, { base, suffix: '' }, () => `@after(${delay}, ${opts})`)
-      for (const a of list(t.actions)) member.actions.add(actionName(a))
+      const decorator = `@after(${delayOf(ctx, ms)}, ${opts})`
+      addStep(ctx, base, decorator, t)
     }
   }
 }
@@ -364,7 +376,7 @@ function walk(ctx: SourceContext, n: XStateNode, path: string) {
   // The states of a nested parallel state are in no enum.
   if (path && n.type === 'parallel') return
   for (const [k, c] of Object.entries(n.states ?? {}))
-    if (c.type !== 'history') walk(ctx, c, path ? `${path}.${k}` : k)
+    if (c.type !== 'history') walk(ctx, c, joinPath(path, k))
 }
 
 /** The body of a method: a comment with its xstate actions. */

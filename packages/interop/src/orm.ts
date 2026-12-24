@@ -2,6 +2,7 @@
 // saves and restores the real machine. A row stores the active leaf state path of each column.
 import { isFunction } from '@sindresorhus/is'
 import type { MachineConfig, StateConfig } from '@switchyard-ts/core'
+import { joinPath } from './xstate.js'
 
 type MachineClass = (abstract new (...args: never[]) => unknown) & { toConfig(): MachineConfig }
 
@@ -58,18 +59,16 @@ const NO_COLUMN_FORM = {
   parallel: 'a nested parallel state has no column form; one column stores one leaf',
 } as const
 
-const dotted = (a: string, b: string) => (a ? `${a}.${b}` : b)
-
 /** Each leaf state path of a column root, in document order. */
 function leafValues(root: StateConfig, prefix: string): string[] {
   const values: string[] = []
   const visit = (cfg: StateConfig, path: string) => {
-    const id = path ? dotted(prefix, path) : prefix
+    const id = path ? joinPath(prefix, path) : prefix
     if (cfg.type === 'history' || cfg.type === 'parallel')
       throw new Error(`"${id}": ${NO_COLUMN_FORM[cfg.type]}`)
     const children = Object.entries(cfg.states ?? {})
     if (!children.length && path) values.push(path)
-    for (const [k, c] of children) visit(c, dotted(path, k))
+    for (const [k, c] of children) visit(c, joinPath(path, k))
   }
   visit(root, '')
   return values
@@ -80,7 +79,7 @@ function initialLeaf(root: StateConfig): string {
   let initial = ''
   for (let cfg = root; Object.keys(cfg.states ?? {}).length;) {
     const k = cfg.initial ?? Object.keys(cfg.states!)[0]!
-    initial = initial ? `${initial}.${k}` : k
+    initial = joinPath(initial, k)
     cfg = cfg.states![k]!
   }
   return initial
@@ -141,6 +140,26 @@ function identifiers(values: string[]): Map<string, string> {
   return out
 }
 
+/** The imports, the table function and the `id` column of each database. */
+const DIALECTS = {
+  pg: ['pgEnum, pgTable, serial', 'pgTable', "serial('id').primaryKey()"],
+  sqlite: [
+    'integer, sqliteTable, text',
+    'sqliteTable',
+    "integer('id').primaryKey({ autoIncrement: true })",
+  ],
+  mysql: ['mysqlEnum, mysqlTable, serial', 'mysqlTable', "serial('id').primaryKey()"],
+} as const
+
+/** The type of one state column: `enumName` is the constant with its values. */
+function drizzleType(dialect: keyof typeof DIALECTS, enumName: string, db: string): string {
+  return {
+    pg: `${enumName}(${db})`,
+    sqlite: `text(${db}, { enum: ${enumName} })`,
+    mysql: `mysqlEnum(${db}, ${enumName})`,
+  }[dialect]
+}
+
 /**
  * The TypeScript source of a Drizzle schema for a machine: one enum for each state column, and
  * one table with an `id` and the state columns.
@@ -160,15 +179,7 @@ export function toDrizzle(input: MachineClass | MachineConfig, options: DrizzleO
   const table = options.table ?? `${snake(name)}s`
   const enumOf = (c: Column) => camel(`${lower(name)} ${c.key}`)
   const list = (c: Column) => `[${c.values.map(quote).join(', ')}]`
-  const [imports, tableFn, id] = {
-    pg: ['pgEnum, pgTable, serial', 'pgTable', "serial('id').primaryKey()"],
-    sqlite: [
-      'integer, sqliteTable, text',
-      'sqliteTable',
-      "integer('id').primaryKey({ autoIncrement: true })",
-    ],
-    mysql: ['mysqlEnum, mysqlTable, serial', 'mysqlTable', "serial('id').primaryKey()"],
-  }[dialect]
+  const [imports, tableFn, id] = DIALECTS[dialect]
 
   const lines = [header(name), `import { ${imports} } from 'drizzle-orm/${dialect}-core'`, '']
   for (const c of columns)
@@ -180,17 +191,19 @@ export function toDrizzle(input: MachineClass | MachineConfig, options: DrizzleO
     )
   lines.push(`export const ${camel(table)} = ${tableFn}(${quote(table)}, {`, `  id: ${id},`)
   for (const c of columns) {
-    const db = quote(snake(c.key))
-    const type = {
-      pg: `${enumOf(c)}(${db})`,
-      sqlite: `text(${db}, { enum: ${enumOf(c)} })`,
-      mysql: `mysqlEnum(${db}, ${enumOf(c)})`,
-    }[dialect]
+    const type = drizzleType(dialect, enumOf(c), quote(snake(c.key)))
     lines.push(`  ${property(c.key)}: ${type}.notNull().default(${quote(c.initial)}),`)
   }
   lines.push('})', '')
   return lines.join('\n')
 }
+
+const prismaEnum = (type: string, ids: Map<string, string>): string[] => [
+  `enum ${type} {`,
+  ...[...ids].map(([v, id]) => `  ${id}${id === v ? '' : ` @map(${JSON.stringify(v)})`}`),
+  '}',
+  '',
+]
 
 /**
  * A `schema.prisma` fragment for a machine: one `enum` for each state column, and one `model`
@@ -210,10 +223,7 @@ export function toPrisma(input: MachineClass | MachineConfig, options: PrismaOpt
   for (const c of columns) {
     const ids = identifiers(c.values)
     const type = upper(camel(`${model} ${c.key}`))
-    lines.push(`enum ${type} {`)
-    for (const [value, id] of ids)
-      lines.push(`  ${id}${id === value ? '' : ` @map(${JSON.stringify(value)})`}`)
-    lines.push('}', '')
+    lines.push(...prismaEnum(type, ids))
     const field = camel(c.key)
     const db = snake(c.key)
     fields.push(
@@ -282,12 +292,14 @@ const REGIONS: Record<string, string> = {
 ${regions ? record(c => quote(c.key)) : ''}
 }
 
-${rowCodecRuntime(name)}`
+${toRowSource(name)}
+${fromRowSource(name)}`
 }
 
-/** The `toRow` and `fromRow` source: it is the same for each machine, but the row type. */
-function rowCodecRuntime(name: string): string {
-  return `/** The row of a machine: the active leaf state of each column. */
+/** The `toRow` source: it is the same for each machine, but the row type. */
+const toRowSource = (
+  name: string,
+) => `/** The row of a machine: the active leaf state of each column. */
 export function toRow(machine: { snapshot(): Snapshot }): ${name}Row {
   const { configuration } = machine.snapshot()
   const row: Record<string, string> = {}
@@ -302,8 +314,12 @@ export function toRow(machine: { snapshot(): Snapshot }): ${name}Row {
   }
   return row as ${name}Row
 }
+`
 
-/** Puts a machine that did not start in the states of a row. No entry action runs. */
+/** The `fromRow` source: it is the same for each machine, but the row type. */
+const fromRowSource = (
+  name: string,
+) => `/** Puts a machine that did not start in the states of a row. No entry action runs. */
 export function fromRow<M extends { restore(snapshot: Snapshot): unknown }>(
   machine: M,
   row: ${name}Row,
@@ -324,4 +340,3 @@ export function fromRow<M extends { restore(snapshot: Snapshot): unknown }>(
   return machine
 }
 `
-}

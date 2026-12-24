@@ -49,6 +49,16 @@ const names = (fns: { name: string }[] | undefined) => (fns ?? []).map(f => f.na
 export const list = <T>(v: T | T[] | undefined): T[] =>
   v === undefined ? [] : Array.isArray(v) ? v : [v]
 
+/** `a.b`, or `b` when `a` is the root. */
+export const joinPath = (a: string, b: string) => (a ? `${a}.${b}` : b)
+
+/** One target as a string, several as a list, none as no field. */
+export const targetField = (targets: string[]): { target?: string | string[] } => {
+  const [first, ...rest] = targets
+  if (first === undefined) return {}
+  return { target: rest.length ? targets : first }
+}
+
 const mapValues = <T, V>(obj: Record<string, T>, f: (key: string, value: T) => V) =>
   Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, f(k, v)]))
 
@@ -57,10 +67,9 @@ function exporter(id: string) {
   const ref = (path: string) => `#${id}.${path}`
 
   const transition = (t: TransitionConfig): XStateTransition => {
-    const targets = list(t.target).map(ref)
     const actions = names(t.actions)
     return {
-      ...(targets.length ? { target: targets.length === 1 ? targets[0]! : targets } : {}),
+      ...targetField(list(t.target).map(ref)),
       ...(t.guard?.name ? { guard: t.guard.name } : {}),
       ...(actions.length ? { actions } : {}),
       ...(t.reenter ? { reenter: true } : {}),
@@ -119,7 +128,7 @@ function exporter(id: string) {
     // A loop, not a callback: each level of the config costs one stack frame.
     const states: [string, XStateNode][] = []
     for (const [k, c] of Object.entries(cfg.states ?? {}))
-      states.push([k, node(c, path ? `${path}.${k}` : k)])
+      states.push([k, node(c, joinPath(path, k))])
     if (states.length) out.states = Object.fromEntries(states)
     return out
   }
@@ -155,24 +164,26 @@ export function index(json: XStateNode) {
     paths.add(path)
     byId.set(n.id && path ? n.id : path ? `${machineId}.${path}` : machineId, path)
     for (const [k, c] of Object.entries(n.states ?? {})) {
-      const child = path ? `${path}.${k}` : k
+      const child = joinPath(path, k)
       parentOf.set(child, path)
       visit(c, child)
     }
   }
   visit(json, '')
-  const join = (a: string, b: string) => (a ? `${a}.${b}` : b)
+  /** `Fetch.loading.first` is the machine id plus a path; `custom.child` is a node id plus one. */
+  const pathOfId = (ref: string) => {
+    const [id, ...rest] = ref.split('.')
+    const base = byId.get(id!)
+    return byId.get(ref) ?? (base === undefined ? undefined : joinPath(base, rest.join('.')))
+  }
+  const pathOf = (source: string, target: string) => {
+    if (target.startsWith('#')) return pathOfId(target.slice(1))
+    if (target.startsWith('.')) return joinPath(source, target.slice(1))
+    return joinPath(parentOf.get(source) ?? '', target)
+  }
   /** `#id`, `.child` (of the source) or `sibling` (of the source's parent). */
   const resolve = (source: string, target: string): string => {
-    let path: string | undefined
-    if (target.startsWith('#')) {
-      const [id, ...rest] = target.slice(1).split('.')
-      // `#Fetch.loading.first` is the machine id plus a path; `#custom.child` is a node id plus one.
-      path =
-        byId.get(target.slice(1)) ??
-        (byId.has(id!) ? join(byId.get(id!)!, rest.join('.')) : undefined)
-    } else if (target.startsWith('.')) path = join(source, target.slice(1))
-    else path = join(parentOf.get(source) ?? '', target)
+    const path = pathOf(source, target)
     if (path === undefined || !paths.has(path))
       throw new Error(`xstate target "${target}" from "${source || '(root)'}" names no state`)
     return path
@@ -201,7 +212,7 @@ function importer(json: XStateNode, implementations: Implementations) {
     const obj: XStateTransition = isString(t) ? { target: t } : t
     const targets = list(obj.target).map(x => resolve(source, x))
     return {
-      ...(targets.length ? { target: targets.length === 1 ? targets[0]! : targets } : {}),
+      ...targetField(targets),
       ...(obj.guard ? { guard: guard(obj.guard) } : {}),
       ...(obj.actions ? { actions: list(obj.actions).map(action) } : {}),
       // xstate v5 and Switchyard share the default: no re-entry for a descendant target.
@@ -266,8 +277,7 @@ function importer(json: XStateNode, implementations: Implementations) {
     if (!n.states) return out
     // A loop, not a callback: each level of the config costs one stack frame.
     const states: [string, StateConfig][] = []
-    for (const [k, c] of Object.entries(n.states))
-      states.push([k, node(c, path ? `${path}.${k}` : k)])
+    for (const [k, c] of Object.entries(n.states)) states.push([k, node(c, joinPath(path, k))])
     out.states = Object.fromEntries(states)
     return out
   }
