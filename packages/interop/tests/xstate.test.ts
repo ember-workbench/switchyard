@@ -151,6 +151,27 @@ describe('fromXState', () => {
     ).toEqual(xstateRun(player, { canSeek: () => true }, playerSequence))
   })
 
+  it('reads a target by node id, by node id and path, and by a machine id with a dot', () => {
+    const config = fromXState({
+      id: 'my.machine',
+      initial: 'a',
+      states: {
+        a: {
+          on: { id: '#box', path: '#box.x', whole: '#my.machine.a', stay: { actions: 'log' } },
+        },
+        b: { id: 'box', states: { x: {} } },
+      },
+    })
+    const { on } = config.states!['a']!
+    expect(on).toMatchObject({
+      id: [{ target: 'b' }],
+      path: [{ target: 'b.x' }],
+      whole: [{ target: 'a' }],
+    })
+    expect([on!['stay']].flat()[0]).not.toHaveProperty('target')
+    expect(() => fromXState({ states: { a: { always: '#gone.a' } } })).toThrow(/names no state/)
+  })
+
   it('keeps a named delay, which the interpreter gets in `delays`', () => {
     const json: XStateNode = {
       initial: 'red',

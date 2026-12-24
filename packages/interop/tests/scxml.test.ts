@@ -1,4 +1,10 @@
-import { createInterpreter, type Action, type MachineConfig } from '@switchyard-ts/core'
+import {
+  createInterpreter,
+  Machine,
+  State,
+  type Action,
+  type MachineConfig,
+} from '@switchyard-ts/core'
 import { describe, expect, it } from 'vitest'
 import { fromScxml, toScxml } from '../src/index.js'
 
@@ -90,6 +96,11 @@ describe('SCXML round trip', () => {
   })
 })
 
+class Lamp extends State {
+  declare private readonly brand: never
+  static On = Lamp.of('on')
+}
+
 describe('toScxml', () => {
   it('writes the W3C vocabulary', () => {
     expect(toScxml(cases[2]![1], 'doc')).toMatchInlineSnapshot(`
@@ -120,6 +131,15 @@ describe('toScxml', () => {
     const xml = toScxml({ states: { a: {}, h: { type: 'history' } } })
     expect(xml).toContain('<history id="h" type="shallow">\n    <transition target="a"/>')
     expect(fromScxml(xml).states!['h']).toMatchObject({ target: 'a' })
+  })
+
+  it('writes the name that it gets, else the name of the class', () => {
+    class Door extends Machine<State> {
+      static override states = Lamp
+    }
+    expect(toScxml(Door)).toContain(' name="Door" initial="on">')
+    expect(toScxml(Door, 'Gate')).toContain(' name="Gate" initial="on">')
+    expect(toScxml({})).toContain(' version="1.0">')
   })
 
   it('refuses a state key with a space: a target would name two states', () => {
