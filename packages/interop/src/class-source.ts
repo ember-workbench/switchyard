@@ -23,9 +23,20 @@ const isIdentifier = (s: string) => /^[A-Za-z_$][\w$]*$/.test(s)
 const str = (s: string) =>
   `'${JSON.stringify(s).slice(1, -1).replace(/\\"/g, '"').replace(/'/g, "\\'")}'`
 const ident = (s: string) => (isIdentifier(s) ? s : pascal(s))
+/** `base`, or `base2`, `base3`…: the first name that `taken` does not have. Adds it to `taken`. */
+function unique(taken: Set<string>, base: string): string {
+  let name = base
+  for (let n = 2; taken.has(name); n++) name = `${base}${n}`
+  taken.add(name)
+  return name
+}
 const oneLine = (s: string) => s.replace(/[\r\n\u2028\u2029]/g, ' ')
 // Machine's own members; an event with one of these names gets a method of another name.
 const reserved = new Set(Object.getOwnPropertyNames(Machine.prototype))
+// What the source imports from core. A class with one of these names would hide the import.
+const imported = new Set(
+  'Machine State after always history invoke onEntry onExit region transition'.split(' '),
+)
 
 /** What `toClassSource` collects while it walks the config. */
 interface SourceContext {
@@ -43,6 +54,8 @@ interface SourceContext {
   events: Map<string, string[]>
   bodies: Map<string, Set<string>>
   members: string[]
+  /** The class names in the source. */
+  classes: Set<string>
   imports: Set<string>
 }
 
@@ -67,7 +80,7 @@ function memberOptions(ctx: SourceContext, c: XStateNode, childPath: string) {
   if (c.type === 'parallel')
     ctx.unsupported.push(`state "${childPath}" is parallel; only the root can be`)
   else if (c.states) {
-    child = `${ctx.name}${pascal(childPath)}`
+    child = unique(ctx.classes, `${ctx.name}${pascal(childPath)}`)
     declareEnum(ctx, { node: c, path: childPath, className: child })
     opts.push(`children: ${child}`)
     const h = Object.entries(c.states).find(([, s]) => s.type === 'history')
@@ -91,13 +104,15 @@ function declareEnum(ctx: SourceContext, site: EnumSite) {
   const { node: n, path, className } = site
   const members: string[] = []
   const children: string[] = []
+  const names = new Set<string>()
   for (const k of enumKeys(n)) {
     const childPath = path ? `${path}.${k}` : k
-    ctx.exprOf.set(childPath, `${className}.${pascal(k)}`)
+    const member = unique(names, pascal(k))
+    ctx.exprOf.set(childPath, `${className}.${member}`)
     const { opts, child } = memberOptions(ctx, n.states![k]!, childPath)
     if (child) children.push(child)
     members.push(
-      `  static ${pascal(k)} = ${className}.of(${str(k)}${opts.length ? `, { ${opts.join(', ')} }` : ''})`,
+      `  static ${member} = ${className}.of(${str(k)}${opts.length ? `, { ${opts.join(', ')} }` : ''})`,
     )
   }
   const base = children.length ? `State<${children.join(' | ')}>` : 'State'
@@ -108,10 +123,14 @@ function declareEnum(ctx: SourceContext, site: EnumSite) {
 
 function declareRegions(ctx: SourceContext, json: XStateNode) {
   if (json.type !== 'parallel')
-    return declareEnum(ctx, { node: json, path: '', className: `${ctx.name}State` })
+    return declareEnum(ctx, {
+      node: json,
+      path: '',
+      className: unique(ctx.classes, `${ctx.name}State`),
+    })
   for (const [k, r] of Object.entries(json.states ?? {})) {
     if (!isIdentifier(k)) throw new Error(`Region "${oneLine(k)}" is not an identifier`)
-    const cls = `${ctx.name}${pascal(k)}`
+    const cls = unique(ctx.classes, `${ctx.name}${pascal(k)}`)
     declareEnum(ctx, { node: r, path: k, className: cls })
     ctx.regions.push([k, cls])
   }
@@ -318,8 +337,9 @@ function renderClass(ctx: SourceContext) {
  * comment rather than guessed.
  */
 export function toClassSource(json: XStateNode, name = pascal(json.id ?? 'Machine')): string {
+  const className = imported.has(name) ? `Imported${pascal(name)}` : ident(name)
   const ctx: SourceContext = {
-    name,
+    name: className,
     resolve: index(json).resolve,
     enums: [],
     exprOf: new Map(),
@@ -330,6 +350,7 @@ export function toClassSource(json: XStateNode, name = pascal(json.id ?? 'Machin
     events: new Map(),
     bodies: new Map(),
     members: [],
+    classes: new Set([...imported, className]),
     imports: new Set(['Machine', 'State']),
   }
   declareRegions(ctx, json)
