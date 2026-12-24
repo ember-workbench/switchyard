@@ -99,17 +99,40 @@ export function findLivery(dir: string): Livery | undefined {
   return isPlainObject(raw) ? check(root, raw) : undefined
 }
 
-/** Removes the parts of an SVG that can run code: scripts, event attributes and script links. */
-export function safeSvg(svg: string): string {
-  return svg
+/** The text of an attribute value, with the character references that can hide a link scheme. */
+const decoded = (value: string) =>
+  value
+    .replace(/&#x([0-9a-f]+);?/gi, (_all, hex: string) => fromCode(parseInt(hex, 16)))
+    .replace(/&#(\d+);?/g, (_all, dec: string) => fromCode(Number(dec)))
+    .replace(/&colon;/gi, ':')
+    .replace(/&(?:Tab|NewLine);/gi, '')
+const fromCode = (code: number) => (code <= 0x10ffff ? String.fromCodePoint(code) : '')
+
+/** True for a `javascript:` link. A browser ignores control characters and spaces in the scheme. */
+const isScriptLink = (value: string) =>
+  /^["']?javascript:/i.test(decoded(value).replace(/[^!-~]/g, ''))
+
+const cleanOnce = (svg: string) =>
+  svg
     .replace(/<\?xml[^>]*\?>/gi, '')
     .replace(/<!doctype[^>]*>/gi, '')
     .replace(/<script[\s\S]*?<\/script\s*>/gi, '')
     .replace(/<script[^>]*\/>/gi, '')
     .replace(/<foreignObject[\s\S]*?<\/foreignObject\s*>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|xlink:href)\s*=\s*("\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, '')
-    .trim()
+    .replace(/(["'])?[\s/]*(?<=[\s/"'])on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '$1')
+    .replace(/(?:xlink:)?href\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, (all, value: string) =>
+      isScriptLink(value) ? '' : all,
+    )
+
+/** Removes the parts of an SVG that can run code: scripts, event attributes and script links. */
+export function safeSvg(svg: string): string {
+  // A removal can join the text around it into a new tag, so repeat until nothing changes.
+  let before: string
+  do {
+    before = svg
+    svg = cleanOnce(svg)
+  } while (svg !== before)
+  return svg.trim()
 }
 
 /** The logo file as markup and as a data URI, or undefined when the file is absent or not an image. */
