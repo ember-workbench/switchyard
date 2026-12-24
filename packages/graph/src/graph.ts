@@ -1,7 +1,13 @@
 // The diagram model, read from a machine config. Labels come from the names the compiler gives
 // guards and actions (see core's `named`), so hand-written configs label the same way.
 import { isFunction } from '@sindresorhus/is'
-import type { Machine, MachineConfig, StateConfig, TransitionConfig } from '@switchyard-ts/core'
+import type {
+  Action,
+  Machine,
+  MachineConfig,
+  StateConfig,
+  TransitionConfig,
+} from '@switchyard-ts/core'
 
 /** A state's kind, as SCXML names them; `atomic` has no children. */
 export type StateType = 'atomic' | 'compound' | 'parallel' | 'final' | 'history'
@@ -63,8 +69,12 @@ function initialOf(cfg: StateConfig, keys: string[], id: string): string | undef
   return initial ? childId(id, initial) : undefined
 }
 
+/** The names of the actions. A hand-written config can have an action with no name. */
+const actionNames = (actions: Action[] | undefined) =>
+  (actions ?? []).map(a => a.name).filter(Boolean)
+
 function transitionOf(id: string, event: string, t: TransitionConfig): GraphTransition {
-  const actions = (t.actions ?? []).map(a => a.name).filter(a => a && a !== event)
+  const actions = actionNames(t.actions).filter(a => a !== event)
   const guard = t.guard?.name || undefined
   const target = [t.target ?? []].flat()[0]
   return {
@@ -106,8 +116,8 @@ function walk(
     id,
     key,
     type,
-    entry: (cfg.entry ?? []).map(a => a.name),
-    exit: (cfg.exit ?? []).map(a => a.name),
+    entry: actionNames(cfg.entry),
+    exit: actionNames(cfg.exit),
     invoke: (cfg.invoke ?? []).map((inv, i) => inv.id ?? `${id || '(root)'}:invocation[${i}]`),
     children: [],
   }

@@ -52,6 +52,17 @@ describe('toGraph', () => {
   })
 })
 
+describe('actions with no name', () => {
+  it('are not in the states, the interface or the labels', () => {
+    const config = {
+      states: { a: { entry: [() => {}], exit: [() => {}], on: { go: { actions: [() => {}] } } } },
+    }
+    expect(states(toGraph(config))[1]).toMatchObject({ entry: [], exit: [] })
+    expect(toGraph(config).transitions[0]).toMatchObject({ actions: [], label: 'go' })
+    expect(describeInterface(config).actions).toEqual([])
+  })
+})
+
 describe('Mermaid', () => {
   it('draws compound states, history, final states and labels', () => {
     expect(toMermaid(toGraph(Fetch))).toMatchInlineSnapshot(`
