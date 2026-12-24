@@ -94,6 +94,15 @@ describe('simplePaths', () => {
     expect(paths.some(p => p.steps.some(s => s.event === 'retry'))).toBe(false)
   })
 
+  it('stops at the limit', () => {
+    const create = () => new Fetch()
+    const events = ['fetch', 'stall', 'reject', 'timeout', { type: 'resolve', args: ['x'] }]
+    const all = simplePaths(create, { events })
+    expect(all.length).toBeGreaterThan(4)
+    for (const limit of [0, 1, 2, 4])
+      expect(simplePaths(create, { events, limit })).toEqual(all.slice(0, limit))
+  })
+
   it('a key can tell apart states that share a configuration', () => {
     const paths = shortestPaths(() => new Fetch(), {
       events: ['fetch', 'reject', 'retry'],

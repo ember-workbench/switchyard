@@ -106,8 +106,9 @@ export function simplePaths<M extends Machine<unknown>>(
   const limit = options.limit ?? 1000
   const out: ModelPath[] = []
   const visit = (steps: PathStep[], machine: M, onPath: Set<string>) => {
-    if (out.length >= limit || steps.length >= maxDepth) return
+    if (steps.length >= maxDepth) return
     for (const n of next(steps, machine)) {
+      if (out.length >= limit) return
       const k = key(n.machine)
       if (onPath.has(k)) continue
       out.push(toPath(n.steps, n.machine.snapshot().configuration))
