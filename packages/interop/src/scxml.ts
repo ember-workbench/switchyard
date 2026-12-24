@@ -332,6 +332,8 @@ function writeOwn(w: Writer, cfg: StateConfig, path: string, depth: number) {
 }
 
 function checkState(cfg: StateConfig, path: string) {
+  if (/\s/.test(path))
+    throw new Error(`State "${path}" has a space, and an SCXML id cannot have one`)
   if (cfg.after) throw new Error(`"${path}": after needs a delayed <send> and a datamodel`)
   if (cfg.invoke) throw new Error(`"${path}": invoke is not supported`)
 }

@@ -122,6 +122,13 @@ describe('toScxml', () => {
     expect(fromScxml(xml).states!['h']).toMatchObject({ target: 'a' })
   })
 
+  it('refuses a state key with a space: a target would name two states', () => {
+    expect(() => toScxml({ states: { 'in progress': {} } })).toThrow(
+      /^State "in progress" has a space, and an SCXML id cannot have one$/,
+    )
+    expect(() => toScxml({ states: { a: { states: { 'b\tc': {} } } } })).toThrow(/"a\.b\tc" has/)
+  })
+
   it('refuses what SCXML cannot carry without a datamodel', () => {
     expect(() => toScxml({ states: { a: { after: { 10: { target: 'a' } } } } })).toThrow(/after/)
     expect(() => toScxml({ states: { a: { invoke: [{ src: () => {} }] } } })).toThrow(/invoke/)
