@@ -168,6 +168,29 @@ describe('the page of a design', () => {
     expect(page.has('#tour[hidden]')).toBe(true)
   })
 
+  it('logs an event that sends other events, with what each one did', async () => {
+    edit(
+      'design.ts',
+      "submit: { say: 'Save on the form' },",
+      `submit: { say: 'Save on the form' },
+      tryAndFail: {
+        say: 'A save that fails',
+        call: ctx => {
+          ctx.send('submit')
+          ctx.machine.failed()
+        },
+      },`,
+    )
+    const page = await open()
+    page.click('.ev[data-ev=tryAndFail]')
+    expect(page.errors).toEqual([])
+    expect(page.state()).toBe('save.failed')
+    const [outer, inner] = page.log()
+    expect(outer).toMatch(/^tryAndFail\(\)console ?save.saving → save.failed/)
+    expect(outer).toContain('save: idle → failed')
+    expect(inner).toMatch(/^submit\(\)ui ?save.idle → save.saving/)
+  })
+
   it('shows the error of an event that throws, and goes on', async () => {
     edit(
       'design.ts',

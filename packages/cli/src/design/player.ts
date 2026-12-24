@@ -211,6 +211,8 @@ function send(ev: string, args?: unknown[], origin = 'console'): void {
     actions: [],
     emitted: [],
   }
+  // The event can send others (`ctx.send`): each has its own entry, and then this one goes on.
+  const outer = pending
   pending = entry
   const error = invoke(spec, ev, a)
   if (error !== undefined) entry.error = error
@@ -221,7 +223,7 @@ function send(ev: string, args?: unknown[], origin = 'console'): void {
   entry.actions.push(...ranActions(entry.edges, was, now))
   last = entry.edges
   log.unshift(entry)
-  pending = undefined
+  pending = outer
   render(after, true)
   flashActions(entry)
 }
