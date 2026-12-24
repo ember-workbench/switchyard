@@ -49,3 +49,14 @@ import { machineResource } from '@switchyard-ts/ember/resource'
 ```
 
 Requires `ember-source >= 6.12`.
+
+## One copy for each app
+
+Load one copy of `@switchyard-ts/ember` in an app. Two copies each register the
+`@switchyard-ts/ember:after` test waiter, and `@ember/test-waiters` keeps only one of them.
+
+- Align the versions of `@switchyard-ts/ember` and `@switchyard-ts/core` in the app.
+- In an addon, list `@switchyard-ts/ember` and `@switchyard-ts/core` in `peerDependencies`, not
+  in `dependencies`.
+
+The adapter warns one time when it finds a second copy.

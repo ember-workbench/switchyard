@@ -2,9 +2,13 @@
 // and @invoke promises are test waiters, so `await settled()` waits for them.
 import { tracked } from '@glimmer/tracking'
 import { registerDestructor } from '@ember/destroyable'
-import { buildWaiter, waitForPromise } from '@ember/test-waiters'
+import { buildWaiter, getWaiters, waitForPromise } from '@ember/test-waiters'
 import { isString } from '@sindresorhus/is'
 import { configure, type Clock, type Machine, type State } from '@switchyard-ts/core'
+import { checkWaiter, claimAdapter, WAITER_NAME } from './claim.ts'
+
+// Warn one time if the app loads a second copy of this module.
+claimAdapter()
 
 class Version {
   @tracked value = 0
@@ -20,13 +24,16 @@ function version(machine: object): Version {
   return v
 }
 
-const waiter = buildWaiter('@switchyard-ts/ember:after')
+const waiter = buildWaiter(WAITER_NAME)
 const tokens = new Map<unknown, unknown>()
 
 /** setTimeout with a test waiter per pending timer. A long `@after` holds `settled()` that long. */
 const clock: Clock = {
   setTimeout(fn, ms) {
+    // A copy from before the claim guard shows only in the registry, after its first timer.
+    checkWaiter(waiter, getWaiters())
     const token = waiter.beginAsync()
+    checkWaiter(waiter, getWaiters())
     const handle = setTimeout(() => {
       tokens.delete(handle)
       waiter.endAsync(token)
