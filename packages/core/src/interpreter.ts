@@ -859,7 +859,7 @@ function addTransitions(byId: Map<string, Node>, n: Node, cfg: StateConfig) {
   })
   const listed: Described[] = [
     ...described(Object.entries(cfg.on ?? {}), key => key),
-    ...(cfg.always ?? []).map(t => [undefined, t] as const),
+    ...Array.from(cfg.always ?? [], t => [undefined, t] as const),
     ...described(Object.entries(cfg.after ?? {}), ms => afterEvent(ms, n)),
     ...n.invokes.flatMap(invokeTransitions),
   ]

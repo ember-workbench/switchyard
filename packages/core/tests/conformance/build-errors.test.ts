@@ -27,6 +27,17 @@ describe('building a machine', () => {
     )
   })
 
+  it('reads `always` and the actions as any iterable', () => {
+    const log: string[] = []
+    const enter = () => void log.push('enter b')
+    const always = new Set([{ target: 'c', guard: () => false }, { target: 'b' }])
+    const m = createInterpreter({
+      states: { a: { always }, b: { entry: new Set([enter]) }, c: {} },
+    } as unknown as MachineConfig).start()
+    expect(m.configuration).toEqual(['b'])
+    expect(log).toEqual(['enter b'])
+  })
+
   it('rejects a snapshot that names a history state that does not exist', () => {
     const m = createInterpreter({ states: { a: {}, b: {} } })
     expect(() => m.restore({ configuration: ['a'], history: { a: ['b'] } })).toThrow(
