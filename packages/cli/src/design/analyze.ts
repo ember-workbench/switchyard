@@ -157,10 +157,12 @@ function jsdoc(ts: typeof TS, node: TS.Node): string | undefined {
 function childrenOf(sc: Scan, opts: TS.Expression | undefined): string | undefined {
   const { ts, src } = sc
   if (!opts || !ts.isObjectLiteralExpression(opts)) return undefined
-  const found = opts.properties.find(
-    p => ts.isPropertyAssignment(p) && p.name.getText(src) === 'children',
-  )
-  return found && ts.isPropertyAssignment(found) ? found.initializer.getText(src) : undefined
+  // The last one, as JavaScript reads an object with a key two times.
+  return opts.properties
+    .filter(ts.isPropertyAssignment)
+    .filter(p => p.name.getText(src) === 'children')
+    .at(-1)
+    ?.initializer.getText(src)
 }
 
 /** A state value: `static Open = Menu.of('open', { children: Child })`. */
@@ -238,11 +240,15 @@ function readEmit(sc: Scan, node: TS.CallExpression): void {
   if (a && ts.isStringLiteral(a)) docs.emits.add(a.text)
 }
 
-function visitNode(sc: Scan, node: TS.Node): void {
+function readSource(sc: Scan): void {
   const { ts } = sc
-  if (ts.isClassDeclaration(node) && node.name) readClass(sc, node, node.name.text)
-  if (ts.isCallExpression(node)) readEmit(sc, node)
-  ts.forEachChild(node, child => visitNode(sc, child))
+  // `forEachChild` gets `visit` itself: a wrapper costs one more stack frame for each level.
+  const visit = (node: TS.Node): void => {
+    if (ts.isClassDeclaration(node) && node.name) readClass(sc, node, node.name.text)
+    if (ts.isCallExpression(node)) readEmit(sc, node)
+    ts.forEachChild(node, visit)
+  }
+  visit(sc.src)
 }
 
 /** The doc of a state path: go through the regions and children; else, a value that one class has. */
@@ -269,7 +275,7 @@ function readDocs(ts: typeof TS, file: string, all: GraphState[]): Docs {
   const src = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ES2022, true)
   const docs: Docs = { events: {}, states: {}, emits: new Set(), always: new Set() }
   const sc: Scan = { ts, src, docs, values: new Map(), classDoc: new Map(), regions: new Map() }
-  visitNode(sc, src)
+  readSource(sc)
   for (const s of all) {
     const doc = s.id ? stateDoc(sc, s.id) : undefined
     if (doc) docs.states[s.id] = doc
@@ -328,11 +334,8 @@ function transitionsBySource(g: Graph): Map<string, Graph['transitions']> {
   return from
 }
 
-const STATE_TAGS: Partial<Record<GraphState['type'], string>> = {
-  parallel: 'parallel',
-  final: 'final',
-}
-const stateTag = (s: GraphState) => STATE_TAGS[s.type] ?? 'state'
+const stateTag = (s: GraphState) =>
+  s.type === 'parallel' ? 'parallel' : s.type === 'final' ? 'final' : 'state'
 
 /** The start of the `scxml` element, with no `initial`. */
 const scxmlHead = (g: Graph) =>
@@ -512,7 +515,7 @@ function buildReasons(m: Model): Record<string, string> {
   return reasons
 }
 
-/** Checks one entry of `events`, and adds the machine events that it covers to `covered`. */
+/** The events of the machine, and those that `events` covers. */
 interface Seen {
   machineEvents: Set<string>
   covered: Set<string>
@@ -527,6 +530,7 @@ function checkVia(m: Model, name: string, via: string[], seen: Seen): void {
   }
 }
 
+/** Checks one entry of `events`, and adds the machine events that it covers to `covered`. */
 function checkEventSpec(m: Model, [name, spec]: [string, SpecOf], seen: Seen): void {
   const own = seen.machineEvents.has(name)
   if (own) seen.covered.add(name)

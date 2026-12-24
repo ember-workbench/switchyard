@@ -105,19 +105,9 @@ function pickMachine(
   return [Class, name]
 }
 
-type Formatter = (Class: MachineClass, name: string, file: string) => string | Promise<string>
-
-const FORMATTERS: Record<DiagramFormat, Formatter> = {
-  mermaid: (Class, name) => toMermaid(toGraph(Class, name)),
-  dot: (Class, name) => toDot(toGraph(Class, name)),
-  svg: async (Class, name) => `${await toSvg(toGraph(Class, name))}\n`,
-  xstate: (Class, name) => `${JSON.stringify(toXState(Class, name), null, 2)}\n`,
-  scxml: (Class, name) => toScxml(Class, name),
-  interface: async (Class, name, file) => {
-    const signatures =
-      extname(file) === '.ts' ? (await eventSignatures(file))[Class.name] : undefined
-    return interfaceToMermaid(describeInterface(Class, name), signatures)
-  },
+async function interfaceText(Class: MachineClass, name: string, file: string): Promise<string> {
+  const signatures = extname(file) === '.ts' ? (await eventSignatures(file))[Class.name] : undefined
+  return interfaceToMermaid(describeInterface(Class, name), signatures)
 }
 
 /** One machine of a module as text: a diagram, or xstate/SCXML. */
@@ -128,7 +118,20 @@ export async function render(
 ) {
   const machines = await loadMachines(file, options)
   const [Class, name] = pickMachine(file, machines, options.exportName)
-  return FORMATTERS[format](Class, name, file)
+  switch (format) {
+    case 'mermaid':
+      return toMermaid(toGraph(Class, name))
+    case 'dot':
+      return toDot(toGraph(Class, name))
+    case 'svg':
+      return `${await toSvg(toGraph(Class, name))}\n`
+    case 'xstate':
+      return `${JSON.stringify(toXState(Class, name), null, 2)}\n`
+    case 'scxml':
+      return toScxml(Class, name)
+    case 'interface':
+      return interfaceText(Class, name, file)
+  }
 }
 
 /** An xstate JSON or SCXML file as decorated-class source. */
