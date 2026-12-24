@@ -245,7 +245,7 @@ function addEvent(ctx: SourceContext, t: XStateTransition, at: { event: string; 
   ctx.imports.add('transition')
   // `stop` or `media.ended` cannot be the method's name; the method says which event it sends.
   const method = isIdentifier(event) && !reserved.has(event) ? event : `on${pascal(event)}`
-  const decorator = method === event ? opts : opts.replace('{ ', `{ event: ${str(event)}, `)
+  const decorator = method === event ? opts : opts.replace('{ ', () => `{ event: ${str(event)}, `)
   ctx.events.set(method, [...(ctx.events.get(method) ?? []), `  @transition(${decorator})`])
   const body = ctx.bodies.get(method) ?? ctx.bodies.set(method, new Set()).get(method)!
   for (const a of list(t.actions)) body.add(actionName(a))

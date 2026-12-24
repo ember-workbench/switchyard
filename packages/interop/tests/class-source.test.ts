@@ -145,6 +145,13 @@ describe('the methods of the source', () => {
     expect(m.snapshot().configuration).toEqual(['b'])
   })
 
+  it('keeps a `$` in the name of an event', () => {
+    const source = toClassSource({ id: 'm', states: { a: { on: { "cost.$$.$&.$'": 'a' } } } })
+    expect(source).toContain(
+      "@transition({ event: 'cost.$$.$&.$\\'', from: MState.A, to: MState.A })",
+    )
+  })
+
   it('writes a getter for a named delay', async () => {
     const json: XStateNode = {
       id: 'light',
