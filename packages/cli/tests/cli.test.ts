@@ -49,6 +49,16 @@ describe('loadMachines', () => {
     }
   })
 
+  it('the plugin refuses a format that it does not know', async () => {
+    const ctx = { addWatchFile: () => {} }
+    const load = switchyard().load as (this: typeof ctx, id: string) => Promise<string | null>
+    for (const format of ['png', 'constructor'])
+      await expect(load.call(ctx, `${fixture('fetch.ts')}?switchyard=${format}`)).rejects.toThrow(
+        `"${format}" is not a format: use mermaid, dot, svg, interface, xstate or scxml`,
+      )
+    expect(await load.call(ctx, `${fixture('fetch.ts')}?raw`)).toBeNull()
+  })
+
   it('compiles Ember-style legacy decorators with legacy: true', async () => {
     const machines = await loadMachines(fixture('signal.legacy.ts'), { legacy: true })
     expect(machines.get('Signal')!.toConfig().states!['red']!.on).toHaveProperty('go')

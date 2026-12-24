@@ -131,6 +131,10 @@ export async function render(
       return toScxml(Class, name)
     case 'interface':
       return interfaceText(Class, name, file)
+    default:
+      throw new Error(
+        `"${String(format)}" is not a format: use mermaid, dot, svg, interface, xstate or scxml`,
+      )
   }
 }
 
