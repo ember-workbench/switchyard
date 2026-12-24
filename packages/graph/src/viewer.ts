@@ -71,17 +71,25 @@ export async function mountDiagram(host: Element, machine: Machine<unknown>): Pr
 
 /** `<switchyard-diagram>`: set its `machine` property to draw and follow a machine. */
 export class SwitchyardDiagram extends HTMLElement {
-  #off?: Promise<() => void>
+  #machine?: Machine<unknown>
+  #off?: Promise<() => void> | undefined
 
   /** Draws this machine, replacing any drawn before, and follows its state. */
   set machine(machine: Machine<unknown>) {
     void this.#off?.then(off => off())
+    this.#machine = machine
     this.#off = mountDiagram(this, machine)
+  }
+
+  /** Follows the machine again when the element comes back, for example after a move. */
+  connectedCallback() {
+    if (this.#machine && !this.#off) this.machine = this.#machine
   }
 
   /** Stops following the machine when the element leaves the document. */
   disconnectedCallback() {
     void this.#off?.then(off => off())
+    this.#off = undefined
   }
 }
 

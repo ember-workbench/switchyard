@@ -4,7 +4,7 @@ import { dom } from '@harnessed-ts/dom'
 import '@harnessed-ts/should/register'
 import { always, Machine, manualClock, State, transition, waitFor } from '@switchyard-ts/core'
 import userEvent from '@testing-library/user-event'
-import { afterEach, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { defineDiagramElement, mountDiagram, type SwitchyardDiagram } from '../src/viewer.js'
 import { DiagramHarness } from './diagram-harness.js'
 import { Fetch, FetchState } from './fixtures.js'
@@ -132,4 +132,28 @@ it('<switchyard-diagram> draws the machine assigned to it', async () => {
   el.machine = new Fetch()
   await diagram().drawn()
   await diagram().active.should.eql(['idle'])
+})
+
+it('<switchyard-diagram> follows the machine again after a move in the page', async () => {
+  defineDiagramElement()
+  const el = host(document.createElement('switchyard-diagram') as SwitchyardDiagram)
+  const m = new PendingFetch()
+  el.machine = m
+  await diagram().drawn()
+  document.body.append(el)
+  await Promise.resolve()
+  m.fetch('/user')
+  await vi.waitFor(() => diagram().active.should.eql(['loading', 'loading.first']))
+})
+
+it('<switchyard-diagram> stops when it leaves the page', async () => {
+  defineDiagramElement()
+  const el = host(document.createElement('switchyard-diagram') as SwitchyardDiagram)
+  const m = new PendingFetch()
+  el.machine = m
+  await diagram().drawn()
+  el.remove()
+  await Promise.resolve()
+  m.fetch('/user')
+  expect(el.querySelector('[data-state=loading]')!.classList.contains('sy-active')).toBe(false)
 })
