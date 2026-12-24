@@ -1,6 +1,14 @@
 // The errors that compiling a decorated class raises, and the label of an `or` guard.
 import { describe, expect, it } from 'vitest'
-import { after, Machine, State, transition, or, type TransitionConfig } from '../../src/index.js'
+import {
+  after,
+  Machine,
+  or,
+  region,
+  State,
+  transition,
+  type TransitionConfig,
+} from '../../src/index.js'
 
 class Lamp extends State {
   declare private readonly brand: never
@@ -21,6 +29,16 @@ describe('compile errors', () => {
       switchOn() {}
     }
     expect(() => Bad.toConfig()).toThrow(/Bad: delay "missing" is not a getter on the class/)
+  })
+
+  it('rejects an `in` that names no region', () => {
+    class Bad extends Machine<{ left: Lamp }> {
+      @region(Lamp) accessor left!: Lamp
+
+      @transition({ in: 'lfet' })
+      nothing() {}
+    }
+    expect(() => Bad.toConfig()).toThrow(/^Bad: "lfet" is not one of its regions$/)
   })
 
   it('names the root enum when two enums are not nested', () => {

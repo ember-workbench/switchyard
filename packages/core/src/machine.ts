@@ -381,7 +381,9 @@ function sourcesOf(c: CompileContext, options: TransitionOptions): StateConfig[]
   if (!Array.isArray(c.root)) return [c.config]
   const to = options.to instanceof HistoryTarget ? options.to.state : options.to
   const region = options.in ?? (to ? pathOf(c, to, undefined).split('.')[0] : undefined)
-  return [region ? nodeAt(c, region) : c.config]
+  if (!region) return [c.config]
+  if (!c.nodes.has(region)) throw new Error(`${c.name}: "${region}" is not one of its regions`)
+  return [nodeAt(c, region)]
 }
 
 type DecorationOf<K extends Decoration['kind']> = Decoration & { kind: K }
