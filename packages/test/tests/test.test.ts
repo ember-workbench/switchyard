@@ -165,6 +165,24 @@ describe('coverage of guards', () => {
     expect(String(report)).toMatch(/guards 2\/2/)
   })
 
+  it('counts a guard of a transition that each state handles', () => {
+    class Reset extends Machine<FetchState> {
+      ready = true
+      @transition({ from: FetchState.Idle, to: FetchState.Failed }) fail() {}
+      @transition({ to: FetchState.Idle, guard: 'ready' }) reset() {}
+    }
+    Object.defineProperty(Reset.prototype, 'ready', { value: true, writable: true })
+    const cov = coverage(Reset)
+    const m = new Reset()
+    cov.track(m)
+    m.fail()
+    m.reset()
+    expect(cov.report().guards.missing).toEqual(['(root) -> idle: reset [ready] (blocked)'])
+    m.ready = false
+    m.reset()
+    expect(cov.report().guards).toEqual({ covered: 2, total: 2, missing: [] })
+  })
+
   it('reports an allowed branch that no run took', () => {
     const cov = coverage(Fetch)
     cov.track(new Fetch())

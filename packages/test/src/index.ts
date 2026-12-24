@@ -240,8 +240,9 @@ export function exposeMachine(machine: Machine<unknown>, options: ExposeOptions)
   }
 }
 
+/** True when `state` is on. The root, with the path `''`, is always on. */
 const active = (leaves: string[], state: string) =>
-  leaves.some(l => l === state || l.startsWith(`${state}.`))
+  !state || leaves.some(l => l === state || l.startsWith(`${state}.`))
 
 /** Which of a machine class's states, transitions and guard branches the tracked machines reached. */
 export function coverage(Class: MachineClass) {
