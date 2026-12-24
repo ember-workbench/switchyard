@@ -28,12 +28,12 @@ async function both(json: XStateNode, file: string, events: string[]) {
   const actor: AnyActorRef = createActor(createMachine(json as never)).start()
   const machine = new (await load(json, file))()
   const xstate = [leaves(actor.getSnapshot().value).sort()]
-  const ours = [machine.snapshot().configuration.toSorted()]
+  const ours = [[...machine.snapshot().configuration].sort()]
   for (const type of events) {
     actor.send({ type })
     machine.send(type)
     xstate.push(leaves(actor.getSnapshot().value).sort())
-    ours.push(machine.snapshot().configuration.toSorted())
+    ours.push([...machine.snapshot().configuration].sort())
   }
   return { xstate, ours }
 }
