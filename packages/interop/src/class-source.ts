@@ -38,6 +38,19 @@ const imported = new Set(
   'Machine State after always history invoke onEntry onExit region transition'.split(' '),
 )
 
+/** A method to write that is not an event: an action, an actor, or an eventless transition. */
+interface Member {
+  base: string
+  /** Goes after `base` when an event or a member of Machine has that name. */
+  suffix: string
+  /** Each gives its text for the final name of the method. */
+  decorators: ((name: string) => string)[]
+  /** The names of the xstate actions, for the comment in the body. */
+  actions: Set<string>
+  /** The `src` of an actor. */
+  src?: string
+}
+
 /** What `toClassSource` collects while it walks the config. */
 interface SourceContext {
   name: string
@@ -53,10 +66,25 @@ interface SourceContext {
   /** Method name → decorators. */
   events: Map<string, string[]>
   bodies: Map<string, Set<string>>
-  members: string[]
+  members: Map<string, Member>
+  /** The names of the delays: each needs a getter. */
+  delays: Set<string>
   /** The class names in the source. */
   classes: Set<string>
   imports: Set<string>
+}
+
+/** Adds a decorator to the method for `key`. One method has all the decorators of its key. */
+function addMember(
+  ctx: SourceContext,
+  key: string,
+  method: Pick<Member, 'base' | 'suffix' | 'src'>,
+  decorator: (name: string) => string,
+): Member {
+  const member = ctx.members.get(key) ?? { ...method, decorators: [], actions: new Set<string>() }
+  ctx.members.set(key, member)
+  member.decorators.push(decorator)
+  return member
 }
 
 const asTransition = (t: string | XStateTransition): XStateTransition =>
@@ -211,7 +239,9 @@ function walkAlways(ctx: SourceContext, n: XStateNode, path: string) {
     })
     if (!opts) return
     ctx.imports.add('always')
-    ctx.members.push(`  @always(${opts})\n  always${pascal(path || 'root')}${i || ''}() {}`)
+    const base = `always${pascal(path || 'root')}${i || ''}`
+    const member = addMember(ctx, base, { base, suffix: '' }, () => `@always(${opts})`)
+    for (const a of list(t.actions)) member.actions.add(actionName(a))
   })
 }
 
@@ -225,10 +255,12 @@ function walkAfter(ctx: SourceContext, n: XStateNode, path: string) {
       if (!opts) continue
       ctx.imports.add('after')
       // A key that isn't a number names a delay: a getter, as `@after('getterName')` reads it.
-      const delay = /^\d+$/.test(ms) ? ms : str(ms)
-      ctx.members.push(
-        `  @after(${delay}, ${opts})\n  after${pascal(ms)}${pascal(path || 'root')}() {}`,
-      )
+      const isNumber = /^\d+$/.test(ms)
+      if (!isNumber) ctx.delays.add(ms)
+      const delay = isNumber ? ms : str(ms)
+      const base = `after${pascal(ms)}${pascal(path || 'root')}`
+      const member = addMember(ctx, base, { base, suffix: '' }, () => `@after(${delay}, ${opts})`)
+      for (const a of list(t.actions)) member.actions.add(actionName(a))
     }
   }
 }
@@ -241,9 +273,9 @@ function walkEntryExit(ctx: SourceContext, n: XStateNode, path: string) {
     for (const a of list(n[kind])) {
       ctx.imports.add(deco)
       const region = regionOf(ctx, path)
-      ctx.members.push(
-        `  @${deco}(${refOf(ctx, path)}${region ? `, { in: ${str(region)} }` : ''})\n  ${ident(actionName(a))}() {}`,
-      )
+      const name = actionName(a)
+      const decorator = `@${deco}(${refOf(ctx, path)}${region ? `, { in: ${str(region)} }` : ''})`
+      addMember(ctx, `action ${name}`, { base: ident(name), suffix: 'Action' }, () => decorator)
     }
   }
 }
@@ -251,7 +283,6 @@ function walkEntryExit(ctx: SourceContext, n: XStateNode, path: string) {
 /** The `onDone` and `onError` options of an invoke: the first target of each. */
 function invokeOptions(ctx: SourceContext, inv: XStateInvoke, path: string) {
   const opts: string[] = []
-  if (inv.id && inv.id !== inv.src) opts.push(`id: ${str(inv.id)}`)
   for (const [k, ts] of [
     ['onDone', inv.onDone],
     ['onError', inv.onError],
@@ -267,10 +298,14 @@ function invokeOptions(ctx: SourceContext, inv: XStateInvoke, path: string) {
 function walkInvoke(ctx: SourceContext, n: XStateNode, path: string) {
   for (const inv of list(n.invoke)) {
     ctx.imports.add('invoke')
-    const opts = invokeOptions(ctx, inv, path)
-    ctx.members.push(
-      `  @invoke(${refOf(ctx, path)}${opts.length ? `, { ${opts.join(', ')} }` : ''})\n  async ${ident(inv.src)}(_signal: AbortSignal) {\n    // TODO: the "${oneLine(inv.src)}" actor\n  }`,
-    )
+    const { id, src } = inv
+    const targets = invokeOptions(ctx, inv, path)
+    // The default id is the name of the method.
+    const decorator = (name: string) => {
+      const opts = [...(id && id !== name ? [`id: ${str(id)}`] : []), ...targets]
+      return `@invoke(${refOf(ctx, path)}${opts.length ? `, { ${opts.join(', ')} }` : ''})`
+    }
+    addMember(ctx, `actor ${src}`, { base: ident(src), suffix: 'Actor', src }, decorator)
   }
 }
 
@@ -291,19 +326,46 @@ function walk(ctx: SourceContext, n: XStateNode, path: string) {
     if (c.type !== 'history') walk(ctx, c, path ? `${path}.${k}` : k)
 }
 
-const methodsOf = (ctx: SourceContext) =>
-  [...ctx.events].map(([event, decorators]) => {
-    const acts = [...(ctx.bodies.get(event) ?? [])]
-    const body = acts.length ? `\n    // xstate actions: ${oneLine(acts.join(', '))}\n  ` : ''
-    return `${decorators.join('\n')}\n  ${event}() {${body}}`
-  })
+/** The body of a method: a comment with its xstate actions. */
+const bodyOf = (actions: Iterable<string>) => {
+  const names = [...actions]
+  return names.length ? `{\n    // xstate actions: ${oneLine(names.join(', '))}\n  }` : '{}'
+}
 
-const gettersOf = (ctx: SourceContext) =>
-  [...ctx.guards].map(g =>
-    isIdentifier(g)
-      ? `  get ${g}(): boolean {\n    return false // TODO: the "${g}" guard\n  }`
-      : `  // TODO: guard "${oneLine(g)}" is not a getter name`,
+const methodsOf = (ctx: SourceContext) =>
+  [...ctx.events].map(
+    ([event, decorators]) =>
+      `${decorators.join('\n')}\n  ${event}() ${bodyOf(ctx.bodies.get(event) ?? [])}`,
   )
+
+function membersOf(ctx: SourceContext) {
+  const taken = new Set([
+    ...reserved,
+    ...ctx.events.keys(),
+    ...ctx.guards,
+    ...ctx.delays,
+    ...ctx.regions.map(([k]) => k),
+  ])
+  return [...ctx.members.values()].map(({ base, suffix, decorators, actions, src }) => {
+    const name = unique(taken, taken.has(base) ? `${base}${suffix}` : base)
+    const method =
+      src === undefined
+        ? `${name}() ${bodyOf(actions)}`
+        : `async ${name}(_signal: AbortSignal) {\n    // TODO: the "${oneLine(src)}" actor\n  }`
+    return [...decorators.map(d => d(name)), method].map(line => `  ${line}`).join('\n')
+  })
+}
+
+const getterOf = (name: string, kind: 'guard' | 'delay') => {
+  if (!isIdentifier(name)) return `  // TODO: ${kind} "${oneLine(name)}" is not a getter name`
+  const [type, value] = kind === 'guard' ? ['boolean', 'false'] : ['number', '0']
+  return `  get ${name}(): ${type} {\n    return ${value} // TODO: the "${name}" ${kind}\n  }`
+}
+
+const gettersOf = (ctx: SourceContext) => [
+  ...[...ctx.guards].map(g => getterOf(g, 'guard')),
+  ...[...ctx.delays].map(d => getterOf(d, 'delay')),
+]
 
 function renderClass(ctx: SourceContext) {
   const { name, regions } = ctx
@@ -312,7 +374,7 @@ function renderClass(ctx: SourceContext) {
   const stateType = regions.length
     ? `{ ${regions.map(([k, cls]) => `${k}: ${cls}`).join('; ')} }`
     : `${name}State`
-  const body = [...fields, ...gettersOf(ctx), ...methodsOf(ctx), ...ctx.members].join('\n\n')
+  const body = [...fields, ...gettersOf(ctx), ...methodsOf(ctx), ...membersOf(ctx)].join('\n\n')
   return [
     '// Generated by @switchyard-ts/interop from an xstate config.',
     `import { ${[...ctx.imports].sort().join(', ')} } from '@switchyard-ts/core'`,
@@ -349,7 +411,8 @@ export function toClassSource(json: XStateNode, name = pascal(json.id ?? 'Machin
     guards: new Set(),
     events: new Map(),
     bodies: new Map(),
-    members: [],
+    members: new Map(),
+    delays: new Set(),
     classes: new Set([...imported, className]),
     imports: new Set(['Machine', 'State']),
   }

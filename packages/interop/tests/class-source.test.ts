@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Machine } from '@switchyard-ts/core'
+import { manualClock, type Machine } from '@switchyard-ts/core'
 import { createActor, createMachine, type AnyActorRef } from 'xstate'
 import { describe, expect, it } from 'vitest'
 import { toClassSource, type XStateNode } from '../src/index.js'
@@ -36,6 +36,14 @@ async function both(json: XStateNode, file: string, events: string[]) {
     ours.push(machine.snapshot().configuration.toSorted())
   }
   return { xstate, ours }
+}
+
+/** Replaces methods of the class, to see each call. */
+function spy(Class: MachineClass, names: string[]) {
+  const calls: string[] = []
+  for (const n of names)
+    Object.defineProperty(Class.prototype, n, { value: () => void calls.push(n) })
+  return calls
 }
 
 describe('the names in the source', () => {
@@ -80,5 +88,93 @@ describe('the names in the source', () => {
     expect(toClassSource({ states: { a: {} } }, 'my door')).toContain(
       'export class MyDoor extends Machine<MyDoorState>',
     )
+  })
+})
+
+describe('the methods of the source', () => {
+  it('writes one method for an action of two states', async () => {
+    const json: XStateNode = {
+      id: 'track',
+      initial: 'a',
+      states: {
+        a: { entry: 'log', exit: 'log', on: { go: 'b' }, after: { 10: ['b', 'a'] } },
+        b: { entry: ['log', 'log'] },
+      },
+    }
+    expect(toClassSource(json)).toContain(
+      '  @onEntry(TrackState.A)\n  @onExit(TrackState.A)\n  @onEntry(TrackState.B)\n  @onEntry(TrackState.B)\n  log() {}',
+    )
+    expect(toClassSource(json).match(/after_10A\(\)/g)).toHaveLength(1)
+    const Track = await load(json, 'track')
+    const calls = spy(Track, ['log'])
+    new Track().start().send('go')
+    expect(calls).toHaveLength(4)
+  })
+
+  it('writes one method for an actor of two states', () => {
+    const json: XStateNode = {
+      id: 'loads',
+      states: {
+        a: { invoke: { src: 'load', onDone: 'b' } },
+        b: { invoke: { src: 'load', id: 'again' } },
+      },
+    }
+    expect(toClassSource(json)).toContain(
+      "  @invoke(LoadsState.A, { onDone: LoadsState.B })\n  @invoke(LoadsState.B, { id: 'again' })\n  async load(",
+    )
+  })
+
+  it('renames an action or an actor with the name of an event or of a member of Machine', async () => {
+    const json: XStateNode = {
+      id: 'names',
+      initial: 'a',
+      states: {
+        a: { entry: ['stop', 'save'], on: { save: 'b', stopAction: 'a' } },
+        b: { invoke: { src: 'save', id: 'save' } },
+      },
+    }
+    const source = toClassSource(json)
+    expect(source).toContain('  stopAction2() {}')
+    expect(source).toContain('  saveAction() {}')
+    expect(source).toContain("  @invoke(NamesState.B, { id: 'save' })\n  async saveActor(")
+    const Names = await load(json, 'names')
+    const calls = spy(Names, ['stopAction2', 'saveAction'])
+    const m = new Names().start()
+    expect(calls).toEqual(['stopAction2', 'saveAction'])
+    m.send('save')
+    expect(m.snapshot().configuration).toEqual(['b'])
+  })
+
+  it('writes a getter for a named delay', async () => {
+    const json: XStateNode = {
+      id: 'light',
+      initial: 'red',
+      states: { red: { after: { redFor: 'green', 'two words': 'red' } }, green: {} },
+    }
+    const source = toClassSource(json)
+    expect(source).toContain(
+      '  get redFor(): number {\n    return 0 // TODO: the "redFor" delay\n  }',
+    )
+    expect(source).toContain('  // TODO: delay "two words" is not a getter name')
+    delete json.states!['red']!.after!['two words']
+    const Light = (await load(json, 'light')) as MachineClass & { clock: unknown }
+    const clock = (Light.clock = manualClock())
+    const m = new Light().start()
+    clock.advance(0)
+    expect(m.snapshot().configuration).toEqual(['green'])
+  })
+})
+
+describe('what the class cannot express', () => {
+  it('names the actions of eventless and delayed transitions in the body', () => {
+    const source = toClassSource({
+      id: 'acts',
+      states: {
+        a: { always: { target: 'b', actions: ['save', { type: 'log' }] } },
+        b: { after: { 5: { target: 'a', actions: 'ring' } } },
+      },
+    })
+    expect(source).toContain('alwaysA() {\n    // xstate actions: save, log\n  }')
+    expect(source).toContain('after_5B() {\n    // xstate actions: ring\n  }')
   })
 })
