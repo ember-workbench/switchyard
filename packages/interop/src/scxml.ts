@@ -295,7 +295,8 @@ const initialOf = (cfg: StateConfig) => {
 
 function writeHistory(w: Writer, cfg: StateConfig, path: string, depth: number) {
   const parent = path.includes('.') ? path.slice(0, path.lastIndexOf('.')) : ''
-  const fallback = cfg.target ?? (parent ? `${parent}.${initialOf(w.parentCfg.get(parent)!)}` : '')
+  const initial = initialOf(w.parentCfg.get(parent)!)
+  const fallback = cfg.target ?? (parent ? `${parent}.${initial}` : `${initial}`)
   w.lines.push(
     `${pad(depth)}<history id="${esc(idOf(path))}" type="${cfg.history ?? 'shallow'}">`,
     `${pad(depth + 1)}<transition target="${esc(idOf(fallback))}"/>`,

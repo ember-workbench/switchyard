@@ -116,6 +116,12 @@ describe('toScxml', () => {
     `)
   })
 
+  it('gives a history state at the root its default state', () => {
+    const xml = toScxml({ states: { a: {}, h: { type: 'history' } } })
+    expect(xml).toContain('<history id="h" type="shallow">\n    <transition target="a"/>')
+    expect(fromScxml(xml).states!['h']).toMatchObject({ target: 'a' })
+  })
+
   it('refuses what SCXML cannot carry without a datamodel', () => {
     expect(() => toScxml({ states: { a: { after: { 10: { target: 'a' } } } } })).toThrow(/after/)
     expect(() => toScxml({ states: { a: { invoke: [{ src: () => {} }] } } })).toThrow(/invoke/)
