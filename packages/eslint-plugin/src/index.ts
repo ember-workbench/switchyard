@@ -126,6 +126,17 @@ const noUnreachableState: Rule.RuleModule = {
   },
 }
 
+/** Reports each name in a guard, or in a combination of guards, that `members` does not have. */
+function checkGuard(value: N, members: Set<unknown>, report: (literal: N) => void) {
+  if (value.type === 'Literal' && isString(value['value'])) {
+    if (!members.has(value['value'])) report(value)
+    return
+  }
+  if (value.type !== 'CallExpression') return
+  if (!['and', 'or', 'not'].includes(name(value['callee']) ?? '')) return
+  for (const arg of value['arguments'] as N[]) checkGuard(arg, members, report)
+}
+
 const noUnknownGuard: Rule.RuleModule = {
   meta: {
     type: 'problem',
@@ -138,28 +149,17 @@ const noUnknownGuard: Rule.RuleModule = {
         const c = node(cls)
         // A subclass of another machine may inherit its getters; only direct Machines are checked.
         if (superName(c) !== 'Machine') return
-        const members = new Set(
-          classMembers(c)
-            .map(m => name(m['key']))
-            .filter(Boolean),
-        )
-        const check = (value: N) => {
-          if (value.type === 'Literal' && isString(value['value'])) {
-            if (!members.has(value['value']))
-              context.report({
-                node: value as never,
-                message: `Guard "${value['value']}" is not a getter, field or method of ${classLabel(c, 'this class')}.`,
-              })
-          } else if (
-            value.type === 'CallExpression' &&
-            ['and', 'or', 'not'].includes(name(value['callee']) ?? '')
-          )
-            for (const arg of value['arguments'] as N[]) check(arg)
-        }
+        const members = new Set(classMembers(c).map(m => name(m['key'])))
+        const report = (literal: N) =>
+          context.report({
+            node: literal as never,
+            message: `Guard "${literal['value'] as string}" is not a getter, field or method of ${classLabel(c, 'this class')}.`,
+          })
         walk(c, (n, ancestors) => {
           if (n.type !== 'Property' || name(n['key']) !== 'guard') return
           // A `guard` in the body of a method belongs to some other object.
-          if (ancestors.some(a => a.type === 'Decorator')) check(node(n['value']))
+          if (ancestors.some(a => a.type === 'Decorator'))
+            checkGuard(node(n['value']), members, report)
         })
       },
     }
@@ -229,6 +229,12 @@ function comparedState(b: N, members: Map<string, Set<string>>) {
   return ref && members.has(ref[0]) ? { ref, other } : undefined
 }
 
+/** What the message tells the user to write in the place of a comparison. */
+function advice(pred: string | undefined, member: string, text: string, fixable: boolean) {
+  if (!pred) return `add an \`@is()\` predicate \`is${member}\``
+  return fixable ? `\`${text}\`` : `\`.${pred}\``
+}
+
 const preferStatePredicate: Rule.RuleModule = {
   meta: {
     type: 'suggestion',
@@ -259,12 +265,8 @@ const preferStatePredicate: Rule.RuleModule = {
         const [pred, bang] = choosePredicate(members.get(cls)!, member, operator.startsWith('!'))
         const source = context.sourceCode
         const text = `${bang}${source.getText(compared.other as never)}.${pred}`
-        const fixable = pred && PLAIN.includes(node(compared.other).type)
-        const use = !pred
-          ? `add an \`@is()\` predicate \`is${member}\``
-          : fixable
-            ? `\`${text}\``
-            : `\`.${pred}\``
+        const fixable = pred !== undefined && PLAIN.includes(node(compared.other).type)
+        const use = advice(pred, member, text, fixable)
         context.report({
           node: expr,
           message: `Compare states with their @is()/@isNot() predicate (${use}), not \`${source.getText(expr)}\`.`,
@@ -325,8 +327,7 @@ const rules = {
 }
 
 /**
- * The plugin: `no-unreachable-state`, `no-unknown-guard` and `exhaustive-state-switch`, and a
- * `recommended` flat config that turns them on.
+ * The plugin: the rules, and a `recommended` flat config that turns each one on.
  */
 const plugin = {
   meta: { name: '@switchyard-ts/eslint-plugin' },

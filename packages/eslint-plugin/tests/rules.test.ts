@@ -60,6 +60,12 @@ tester.run('no-unknown-guard', plugin.rules['no-unknown-guard'], {
     }`,
     // A subclass of another machine may inherit the getter: not checked.
     `class Strict extends Fetch { @transition({ guard: 'inherited' }) go() {} }`,
+    // Only a name is checked, alone or in `and`, `or` and `not`.
+    `class Fetch extends Machine {
+      @always({ guard: m => m.ready }) a() {}
+      @always({ guard: 3 }) b() {}
+      @always({ guard: custom('ready') }) c() {}
+    }`,
     // A `guard` outside a decorator is not a guard of the machine.
     `class Fetch extends Machine { @onEntry(FetchState.Idle) open() { routes.add({ guard: 'admin' }) } }`,
   ],
@@ -92,6 +98,11 @@ tester.run('exhaustive-state-switch', plugin.rules['exhaustive-state-switch'], {
     switch (m.state) { case FetchState.Idle: break; default: break }`,
     // Not a state switch.
     `switch (x) { case 1: break }`,
+    `${states}
+    switch (m.kind) { case FetchState.Idle: break }`,
+    // No case names a State enum of this file.
+    `${states}
+    switch (m.state) { case Other.Idle: break; case 'x': break }`,
   ],
   invalid: [
     {
@@ -103,6 +114,15 @@ tester.run('exhaustive-state-switch', plugin.rules['exhaustive-state-switch'], {
             'switch on fetch.state misses FetchState.Loading, FetchState.Lost; add them or a default.',
         },
       ],
+    },
+    {
+      // The first enum decides. A member of a different enum does not count.
+      code: `${states}
+      class Pane extends State { static Done = Pane.of('done') }
+      switch (m.state) {
+        case FetchState.Idle: case FetchState.Loading: case FetchState.Lost: case Pane.Done: break
+      }`,
+      errors: [{ message: 'switch on m.state misses FetchState.Done; add them or a default.' }],
     },
   ],
 })
@@ -181,6 +201,8 @@ tester.run('prefer-state-predicate', plugin.rules['prefer-state-predicate'], {
     `${tools}\nconst a = tool.isSelect`,
     // Not a State enum of this file.
     `const a = color === Color.Red`,
+    // Not a test for equality.
+    `${tools}\nconst a = tool instanceof Tool.Select`,
   ],
   invalid: [
     {
