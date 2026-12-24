@@ -400,7 +400,7 @@ describe('toClassSource characterization', () => {
         @region(ParRight) accessor right!: ParRight
 
         @transition({ in: 'left', from: ParLeft.L1, to: ParLeft.L2 })
-        @transition({ in: 'left', from: ParRight.R1, to: ParLeft.L2 })
+        @transition({ from: ParRight.R1, to: ParLeft.L2 })
         go() {}
 
         @onEntry(ParLeft.L2, { in: 'left' })

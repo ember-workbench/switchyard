@@ -161,6 +161,8 @@ function declareRegions(ctx: SourceContext, json: XStateNode) {
     const cls = unique(ctx.classes, `${ctx.name}${pascal(k)}`)
     declareEnum(ctx, { node: r, path: k, className: cls })
     ctx.regions.push([k, cls])
+    if (r.type === 'parallel')
+      ctx.unsupported.push(`region "${k}" is parallel; only the root can be`)
   }
 }
 
@@ -172,13 +174,25 @@ function refOf(ctx: SourceContext, path: string) {
 }
 const regionOf = (ctx: SourceContext, path: string) =>
   ctx.regions.length ? path.split('.')[0] : undefined
+/** True for the path of a region: a region is a field, so no expression names it. */
+const isRegion = (ctx: SourceContext, path: string | undefined) =>
+  ctx.regions.some(([k]) => k === path)
+const hasState = (ctx: SourceContext, path: string) =>
+  ctx.exprOf.has(path) || ctx.historyOf.has(path)
+
+/** The region for `in`. Each region has its own enum, so a transition between two needs none. */
+function placeRegion(ctx: SourceContext, source: string | undefined, target: string | undefined) {
+  const region = regionOf(ctx, target ?? source ?? '')
+  const crosses = source !== undefined && regionOf(ctx, source) !== region
+  return crosses ? undefined : region
+}
 
 /** The `in`, `from` and `to` parts of a decorator: where the transition goes. */
 function placeParts(ctx: SourceContext, source: string | undefined, target: string | undefined) {
   const parts: string[] = []
-  const region = regionOf(ctx, target ?? source ?? '')
+  const region = placeRegion(ctx, source, target)
   if (region) parts.push(`in: ${str(region)}`)
-  if (source !== undefined) parts.push(`from: ${refOf(ctx, source)}`)
+  if (source !== undefined && !isRegion(ctx, source)) parts.push(`from: ${refOf(ctx, source)}`)
   if (target !== undefined) {
     if (ctx.historyOf.has(target)) ctx.imports.add('history')
     parts.push(`to: ${refOf(ctx, target)}`)
@@ -192,12 +206,23 @@ interface TransitionSite {
   where: string
 }
 
+/** Why the DSL cannot express a transition to `targets`, or `undefined` when it can. */
+function refusal(ctx: SourceContext, source: string | undefined, targets: string[]) {
+  if (targets.length > 1) return 'has several targets'
+  const [target] = targets
+  if (target === undefined) return undefined
+  if (!hasState(ctx, target)) return `targets "${rootName(target)}", which has no enum member`
+  const leaves = isRegion(ctx, source) && regionOf(ctx, target) !== source
+  return leaves ? `leaves its region for "${target}"` : undefined
+}
+
 /** The decorator options of a transition, or `undefined` for one that the DSL cannot express. */
 function options(ctx: SourceContext, t: XStateTransition, site: TransitionSite) {
   const { source, where } = site
   const targets = list(t.target).map(x => ctx.resolve(source ?? '', x))
-  if (targets.length > 1) {
-    ctx.unsupported.push(`${where} has several targets`)
+  const refused = refusal(ctx, source, targets)
+  if (refused) {
+    ctx.unsupported.push(`${where} ${refused}`)
     return undefined
   }
   const parts = placeParts(ctx, source, targets[0])
@@ -280,17 +305,30 @@ function walkEntryExit(ctx: SourceContext, n: XStateNode, path: string) {
   }
 }
 
+/** True when an invoke transition has more than one target: `onDone` and `onError` take only that. */
+const hasMore = (ts: (string | XStateTransition)[]) =>
+  ts.length > 1 ||
+  ts
+    .map(asTransition)
+    .some(t => t.guard || t.reenter || list(t.actions).length || list(t.target).length > 1)
+
 /** The `onDone` and `onError` options of an invoke: the first target of each. */
 function invokeOptions(ctx: SourceContext, inv: XStateInvoke, path: string) {
   const opts: string[] = []
   for (const [k, ts] of [
-    ['onDone', inv.onDone],
-    ['onError', inv.onError],
+    ['onDone', list<string | XStateTransition>(inv.onDone)],
+    ['onError', list<string | XStateTransition>(inv.onError)],
   ] as const) {
-    const t = ts && list<string | XStateTransition>(ts)[0]
+    const [t] = ts
     if (!t) continue
-    const target = list(isString(t) ? t : t.target)[0]
-    if (target) opts.push(`${k}: ${refOf(ctx, ctx.resolve(path, target))}`)
+    const where = `${k} of "${inv.src}" on "${path}"`
+    if (hasMore(ts)) ctx.unsupported.push(`all of ${where} but its first target`)
+    const [target] = list(asTransition(t).target)
+    if (!target) continue
+    const resolved = ctx.resolve(path, target)
+    const refused = refusal(ctx, path, [resolved])
+    if (refused) ctx.unsupported.push(`${where} ${refused}`)
+    else opts.push(`${k}: ${refOf(ctx, resolved)}`)
   }
   return opts
 }
@@ -310,10 +348,11 @@ function walkInvoke(ctx: SourceContext, n: XStateNode, path: string) {
 }
 
 function walkActors(ctx: SourceContext, n: XStateNode, path: string) {
-  if (path) {
+  if (path && !isRegion(ctx, path)) {
     walkEntryExit(ctx, n, path)
     walkInvoke(ctx, n, path)
-  } else if (n.entry || n.exit || n.invoke) ctx.unsupported.push('root entry, exit and invoke')
+  } else if (n.entry || n.exit || n.invoke)
+    ctx.unsupported.push(`${path ? `region "${path}"` : 'root'} entry, exit and invoke`)
   if ((n as { onDone?: unknown }).onDone) ctx.unsupported.push(`onDone of "${rootName(path)}"`)
 }
 
@@ -322,6 +361,8 @@ function walk(ctx: SourceContext, n: XStateNode, path: string) {
   walkAlways(ctx, n, path)
   walkAfter(ctx, n, path)
   walkActors(ctx, n, path)
+  // The states of a nested parallel state are in no enum.
+  if (path && n.type === 'parallel') return
   for (const [k, c] of Object.entries(n.states ?? {}))
     if (c.type !== 'history') walk(ctx, c, path ? `${path}.${k}` : k)
 }

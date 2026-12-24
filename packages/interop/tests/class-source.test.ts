@@ -166,6 +166,9 @@ describe('the methods of the source', () => {
 })
 
 describe('what the class cannot express', () => {
+  const notConverted = (json: XStateNode) =>
+    /^\/\/ Not converted: (.*)\.$/m.exec(toClassSource(json))?.[1]?.split('; ')
+
   it('names the actions of eventless and delayed transitions in the body', () => {
     const source = toClassSource({
       id: 'acts',
@@ -176,5 +179,89 @@ describe('what the class cannot express', () => {
     })
     expect(source).toContain('alwaysA() {\n    // xstate actions: save, log\n  }')
     expect(source).toContain('after_5B() {\n    // xstate actions: ring\n  }')
+  })
+
+  it('lists what it drops from an invoke', () => {
+    const only = (onDone: NonNullable<Extract<XStateNode['invoke'], { src: string }>['onDone']>) =>
+      notConverted({ id: 'm', states: { a: { invoke: { src: 'load', onDone } }, b: {} } })
+    const dropped = ['all of onDone of "load" on "a" but its first target']
+    expect(only('b')).toBeUndefined()
+    expect(only({ target: 'b', actions: [] })).toBeUndefined()
+    expect(only([])).toBeUndefined()
+    expect(only({ target: 'b', guard: 'ok' })).toEqual(dropped)
+    expect(only({ target: 'b', actions: 'save' })).toEqual(dropped)
+    expect(only({ actions: 'save' })).toEqual(dropped)
+    expect(only({ target: 'b', reenter: true })).toEqual(dropped)
+    expect(only({ target: ['b', 'a'] })).toEqual(dropped)
+    expect(only(['b', 'a'])).toEqual(dropped)
+  })
+
+  it('lists a nested parallel state and the transitions into it', async () => {
+    const json: XStateNode = {
+      id: 'deep',
+      initial: 'a',
+      states: {
+        a: {
+          on: { go: 'p', left: 'p.left.on', top: '#deep', last: 'h' },
+          invoke: { src: 'load', onError: 'p.left' },
+        },
+        p: {
+          type: 'parallel',
+          on: { back: 'a' },
+          states: { left: { initial: 'on', states: { on: { on: { flip: 'off' } }, off: {} } } },
+        },
+        h: { type: 'history' },
+      },
+    }
+    expect(notConverted(json)).toEqual([
+      'state "p" is parallel',
+      'only the root can be',
+      '"left" on "a" targets "p.left.on", which has no enum member',
+      '"top" on "a" targets "(root)", which has no enum member',
+      '"last" on "a" targets "h", which has no enum member',
+      'onError of "load" on "a" targets "p.left", which has no enum member',
+    ])
+    const m = new (await load(json, 'deep'))()
+    m.send('go')
+    expect(m.snapshot().configuration).toEqual(['p'])
+    m.send('back')
+    expect(m.snapshot().configuration).toEqual(['a'])
+  })
+})
+
+describe('a parallel root', () => {
+  const panel: XStateNode = {
+    id: 'panel',
+    type: 'parallel',
+    states: {
+      left: {
+        initial: 'off',
+        on: { reset: '.off', far: '#panel.right.on' },
+        entry: 'enter',
+        states: { off: { on: { flip: 'on', cross: '#panel.right.on' } }, on: {} },
+      },
+      right: { initial: 'off', states: { off: {}, on: { on: { flip: 'off' } } } },
+    },
+  }
+
+  it('reads the transitions of a region, and between two regions', async () => {
+    const source = toClassSource(panel)
+    expect(source).toContain("@transition({ in: 'left', to: PanelLeft.Off })\n  reset() {}")
+    expect(source).toContain(
+      '@transition({ from: PanelLeft.Off, to: PanelRight.On })\n  cross() {}',
+    )
+    const json = structuredClone(panel)
+    delete json.states!['left']!.on!['far']
+    const { xstate, ours } = await both(json, 'panel', ['flip', 'reset', 'cross', 'flip', 'reset'])
+    expect(ours).toEqual(xstate)
+  })
+
+  it('lists what a region cannot have', () => {
+    const json = structuredClone(panel)
+    json.states!['both'] = { type: 'parallel', states: { x: {}, y: {} } }
+    const source = toClassSource(json)
+    expect(source).toContain('"far" on "left" leaves its region for "right.on"')
+    expect(source).toContain('region "left" entry, exit and invoke')
+    expect(source).toContain('region "both" is parallel; only the root can be')
   })
 })
