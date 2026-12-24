@@ -31,6 +31,8 @@ tester.run('no-unreachable-state', plugin.rules['no-unreachable-state'], {
     }`,
     // An enum no machine in the file uses may be used elsewhere: no report.
     states,
+    // A default export can have no name.
+    `export default class extends State { static label = 'none'; static Idle = this.of('idle') }`,
   ],
   invalid: [
     {
@@ -70,6 +72,10 @@ tester.run('no-unknown-guard', plugin.rules['no-unknown-guard'], {
         { message: 'Guard "isOnlin" is not a getter, field or method of Fetch.' },
         { message: 'Guard "ready" is not a getter, field or method of Fetch.' },
       ],
+    },
+    {
+      code: `export default class extends Machine { @always({ guard: 'ready' }) settle() {} }`,
+      errors: [{ message: 'Guard "ready" is not a getter, field or method of this class.' }],
     },
   ],
 })
@@ -121,6 +127,21 @@ tester.run('state-brand', plugin.rules['state-brand'], {
         {
           message:
             'Pane needs `private declare readonly brand: never`, so TypeScript tells its states from other enums.',
+        },
+      ],
+    },
+    {
+      code: `export default class extends State {
+  static Shown = this.of('shown')
+}`,
+      output: `export default class extends State {
+  private declare readonly brand: never
+  static Shown = this.of('shown')
+}`,
+      errors: [
+        {
+          message:
+            'This class needs `private declare readonly brand: never`, so TypeScript tells its states from other enums.',
         },
       ],
     },

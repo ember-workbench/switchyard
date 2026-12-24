@@ -29,6 +29,8 @@ const name = (n: unknown): string | undefined => {
   return x?.type === 'Identifier' ? (x['name'] as string) : undefined
 }
 const superName = (cls: N) => name(cls['superClass'])
+/** The name of a class in a message. `export default class extends State` has none. */
+const classLabel = (cls: N, fallback: string) => name(cls['id']) ?? fallback
 
 /** `E.M` → ['E', 'M'] */
 function memberRef(n: unknown): [string, string] | undefined {
@@ -44,7 +46,7 @@ function isStateMember(m: N, cls: string): boolean {
   if (m.type !== 'PropertyDefinition' || !m['static']) return false
   const value = node(m['value'])
   const callee = value?.type === 'CallExpression' ? memberRef(value['callee']) : undefined
-  return callee?.[0] === cls && callee[1] === 'of'
+  return callee !== undefined && callee[0] === cls && callee[1] === 'of'
 }
 
 const classMembers = (cls: N) => node(cls['body'])['body'] as N[]
@@ -146,7 +148,7 @@ const noUnknownGuard: Rule.RuleModule = {
             if (!members.has(value['value']))
               context.report({
                 node: value as never,
-                message: `Guard "${value['value']}" is not a getter, field or method of ${name(c['id'])}.`,
+                message: `Guard "${value['value']}" is not a getter, field or method of ${classLabel(c, 'this class')}.`,
               })
           } else if (
             value.type === 'CallExpression' &&
@@ -293,7 +295,7 @@ const stateBrand: Rule.RuleModule = {
         if (branded) return
         context.report({
           node: cls,
-          message: `${name(c['id'])} needs \`${BRAND}\`, so TypeScript tells its states from other enums.`,
+          message: `${classLabel(c, 'This class')} needs \`${BRAND}\`, so TypeScript tells its states from other enums.`,
           fix: fixer => {
             const [open] = body['range'] as [number, number]
             const first = members[0] as { loc?: { start: { column: number } } } | undefined
