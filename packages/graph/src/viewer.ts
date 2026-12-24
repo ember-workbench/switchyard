@@ -17,6 +17,27 @@ function activePaths(machine: Machine<unknown>): Set<string> {
   return out
 }
 
+/** The `data-event` of a runtime event: the diagram names delays and actors in its own way. */
+function edgeEvent(type: string): string {
+  const [, kind, name] =
+    /^xstate\.(after\.(?=[^.]+\.)|done\.actor\.|error\.actor\.)(.+)$/.exec(type) ?? []
+  if (kind === 'done.actor.') return `done: ${name}`
+  if (kind === 'error.actor.') return `error: ${name}`
+  if (!kind) return type
+  const delay = name!.slice(0, name!.indexOf('.'))
+  return /^\d+$/.test(delay) ? `after ${delay}ms` : `after ${delay}`
+}
+
+/** The edge of a transition that `event` took. An eventless transition has the edge `always`. */
+function edgeOf(host: Element, source: string, target: string, event: string): Element | null {
+  const between = `[data-source="${attr(source)}"][data-target="${attr(target)}"]`
+  return (
+    host.querySelector(`${between}[data-event="${attr(edgeEvent(event))}"]`) ??
+    host.querySelector(`${between}[data-event="always"]`) ??
+    host.querySelector(between)
+  )
+}
+
 /** Draws `machine` into `host` and keeps it live. Resolves to a function that stops updating. */
 export async function mountDiagram(host: Element, machine: Machine<unknown>): Promise<() => void> {
   host.innerHTML = await toSvg(toGraph(machine.constructor as unknown as MachineClass))
@@ -30,9 +51,7 @@ export async function mountDiagram(host: Element, machine: Machine<unknown>): Pr
     if (e.type !== '@xstate.microstep') return
     for (const t of e.transitions) {
       const target = t.targets[0] ?? t.source
-      const edge = host.querySelector(
-        `[data-source="${attr(t.source)}"][data-target="${attr(target)}"]`,
-      )
+      const edge = edgeOf(host, t.source, target, e.event.type)
       edge?.classList.add('sy-taken')
       setTimeout(() => edge?.classList.remove('sy-taken'), 600)
     }

@@ -2,11 +2,12 @@
 import { configure } from '@harnessed-ts/core'
 import { dom } from '@harnessed-ts/dom'
 import '@harnessed-ts/should/register'
+import { always, Machine, manualClock, State, transition, waitFor } from '@switchyard-ts/core'
 import userEvent from '@testing-library/user-event'
 import { afterEach, it, vi } from 'vitest'
 import { defineDiagramElement, mountDiagram, type SwitchyardDiagram } from '../src/viewer.js'
 import { DiagramHarness } from './diagram-harness.js'
-import { Fetch } from './fixtures.js'
+import { Fetch, FetchState } from './fixtures.js'
 
 // `testId('state')` finds `[data-state]`, the markup of the diagram.
 configure({ testIdAttribute: 'data-*' })
@@ -52,6 +53,57 @@ it('flashes the transition taken', async () => {
   await diagram().taken.should.equal('fetch')
   vi.advanceTimersByTime(600)
   await diagram().taken.should.be.undefined()
+})
+
+/** Two transitions go from `loading` to `failed`: the delay and the error of `load`. */
+class SlowFetch extends PendingFetch {
+  static override clock = manualClock()
+}
+
+it('flashes the transition of the event, not a different one between the same states', async () => {
+  const m = new SlowFetch()
+  await mountDiagram(host(document.createElement('div')), m)
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  m.fetch('/user')
+  vi.advanceTimersByTime(600)
+  SlowFetch.clock.advance(5000)
+  await diagram().taken.should.equal('after 5000ms')
+})
+
+it('flashes the transition of a failed invoke', async () => {
+  let fail = () => {}
+  class FailingFetch extends Fetch {
+    override load() {
+      return new Promise<void>((_resolve, reject) => (fail = () => reject(new Error('offline'))))
+    }
+  }
+  const m = new FailingFetch()
+  await mountDiagram(host(document.createElement('div')), m)
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  m.fetch('/user')
+  vi.advanceTimersByTime(600)
+  fail()
+  await waitFor(m, () => m.matches(FetchState.Failed))
+  await diagram().taken.should.equal('error: load')
+})
+
+it('flashes an eventless transition', async () => {
+  class Step extends State {
+    declare private readonly brand: never
+    static One = Step.of('one')
+    static Two = Step.of('two')
+    static Three = Step.of('three')
+  }
+  class Steps extends Machine<Step> {
+    @transition({ from: Step.One, to: Step.Two }) go() {}
+    @transition({ from: Step.Two, to: Step.Three }) skip() {}
+    @always({ from: Step.Two, to: Step.Three }) settle() {}
+  }
+  const m = new Steps()
+  await mountDiagram(host(document.createElement('div')), m)
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  m.go()
+  await diagram().allTaken.should.eql(['go', 'always'])
 })
 
 it('<switchyard-diagram> draws the machine assigned to it', async () => {
