@@ -191,6 +191,19 @@ describe('the page of a design', () => {
     expect(inner).toMatch(/^submit\(\)ui ?save.idle → save.saving/)
   })
 
+  it('names the machine in the check of a tour when it has no regions', async () => {
+    edit('machine.ts', 'Machine<{ save: Save }>', 'Machine<Save>')
+    edit('machine.ts', '  @region(Save) accessor save!: Save\n', '')
+    edit('machine.ts', ' region,', '')
+    const design = readFileSync(join(dir, 'design.ts'), 'utf8')
+    writeFileSync(join(dir, 'design.ts'), design.replaceAll('expect: { save:', "expect: { '':"))
+    const ui = readFileSync(join(dir, 'ui.html'), 'utf8')
+    writeFileSync(join(dir, 'ui.html'), ui.replaceAll('data-when="save.', 'data-when="'))
+    const page = await open()
+    page.click('[data-tour="0"]')
+    expect(page.text('#tour-expect .pass')).toEqual(['✓ FormSaveMachine is idle'])
+  })
+
   it('shows the error of an event that throws, and goes on', async () => {
     edit(
       'design.ts',

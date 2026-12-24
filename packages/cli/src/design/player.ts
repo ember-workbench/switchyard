@@ -676,7 +676,7 @@ function drawTour(): void {
   q('#tour-expect').innerHTML = [
     ...Object.entries(step.expect ?? {}).map(([r, v]) => {
       const ok = on.has(r ? `${r}.${v}` : v)
-      return `<span class="${ok ? 'pass' : 'fail'}">${ok ? '✓' : '✗'} ${esc(r)} is ${esc(v)}</span>`
+      return `<span class="${ok ? 'pass' : 'fail'}">${ok ? '✓' : '✗'} ${esc(r || data.name)} is ${esc(v)}</span>`
     }),
     ...(step.emits ?? []).map(
       e =>
