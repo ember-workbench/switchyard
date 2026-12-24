@@ -114,6 +114,15 @@ function record(list: Decoration[], d: Decoration) {
 type Standard = { kind: string; name: string | symbol; metadata: object }
 const isStandard = (c: unknown): c is Standard => isObject(c)
 
+/** The name of the decorated member. A legacy decorator gets it in the place of the context. */
+const keyOf = (context: unknown) => String(isStandard(context) ? context.name : context)
+
+/** The decorations of the class that the decorated member is in. */
+const listOf = (target: unknown, context: unknown) =>
+  isStandard(context)
+    ? own(context.metadata as Record<PropertyKey, unknown>)
+    : legacyList(target as object)
+
 export interface MethodDecorator {
   <This, A extends unknown[], R>(
     target: (this: This, ...args: A) => R,
@@ -122,6 +131,15 @@ export interface MethodDecorator {
   (prototype: object, key: string, descriptor: PropertyDescriptor): PropertyDescriptor
 }
 
+/** The method that sends `event`. It keeps the body, for a decorator above this one. */
+const senderOf = (event: string, body: Fn) =>
+  Object.assign(
+    function (this: Machine, ...args: unknown[]) {
+      this.send(event, ...args)
+    },
+    { [BODY]: body, [EVENT]: event },
+  )
+
 function methodDecorator(
   make: (key: string, body: Fn) => Decoration,
   /** Replace the method with one that sends this event (`true`: the method's own name). */
@@ -129,23 +147,12 @@ function methodDecorator(
 ): MethodDecorator {
   return ((target: unknown, context: unknown, descriptor?: PropertyDescriptor) => {
     const standard = isStandard(context)
-    const key = String(standard ? context.name : context)
+    const key = keyOf(context)
     const fn = (standard ? target : descriptor!.value) as Fn & { [BODY]?: Fn }
     const body = fn[BODY] ?? fn
-    record(
-      standard
-        ? own(context.metadata as Record<PropertyKey, unknown>)
-        : legacyList(target as object),
-      make(key, body),
-    )
+    record(listOf(target, context), make(key, body))
     if (!sends) return standard ? undefined : descriptor
-    const event = sends === true ? key : sends
-    const sender = Object.assign(
-      function (this: Machine, ...args: unknown[]) {
-        this.send(event, ...args)
-      },
-      { [BODY]: body, [EVENT]: event },
-    )
+    const sender = senderOf(sends === true ? key : sends, body)
     return standard ? sender : { ...descriptor, value: sender }
   }) as MethodDecorator
 }
@@ -193,17 +200,13 @@ export interface RegionDecorator {
 /** A parallel region, its states from `states`: `@region(Toggle) accessor bold!: Toggle`. */
 export function region(states: EnumClass<State>): RegionDecorator {
   return ((target: unknown, context: unknown) => {
-    const standard = isStandard(context)
-    const key = String(standard ? context.name : context)
+    const key = keyOf(context)
     const d: Decoration = { kind: 'region', key, states }
     function get(this: Machine<Record<string, State>>) {
       return this.state[key]
     }
-    if (standard) {
-      own(context.metadata as Record<PropertyKey, unknown>).push(d)
-      return { get }
-    }
-    legacyList(target as object).push(d)
+    listOf(target, context).push(d)
+    if (isStandard(context)) return { get }
     const descriptor = { configurable: true, enumerable: false, get }
     // TypeScript's legacy field decorators ignore the return value; Babel's use it.
     Object.defineProperty(target, key, descriptor)
@@ -291,6 +294,9 @@ function regionsOf(
   )
 }
 
+const addPath = (paths: Map<State, string[]>, s: State, path: string) =>
+  paths.set(s, [...(paths.get(s) ?? []), path])
+
 function stateTree(
   states: EnumClass<State>,
   prefix: string,
@@ -301,7 +307,7 @@ function stateTree(
   const out: Record<string, StateConfig> = {}
   for (const s of states.values as State[]) {
     const path = prefix ? `${prefix}.${s.value}` : s.value
-    paths.set(s, [...(paths.get(s) ?? []), path])
+    addPath(paths, s, path)
     const node: StateConfig = s.final ? { type: 'final' } : {}
     if (s.children) node.states = tree(s.children, path)
     if (s.regions) {
@@ -374,13 +380,17 @@ function transitionConfig(
   }
 }
 
+function regionOfTarget(c: CompileContext, target: TransitionOptions['to']): string | undefined {
+  const to = target instanceof HistoryTarget ? target.state : target
+  return to && pathOf(c, to, undefined).split('.')[0]
+}
+
 // No `from`: every state handles it. In a parallel machine that means every state of one
 // region (`in`, or the target's); sourcing it on the root would exit and reset every region.
 function sourcesOf(c: CompileContext, options: TransitionOptions): StateConfig[] {
   if (options.from) return [options.from].flat().map(s => nodeAt(c, pathOf(c, s, options.in)))
   if (!Array.isArray(c.root)) return [c.config]
-  const to = options.to instanceof HistoryTarget ? options.to.state : options.to
-  const region = options.in ?? (to ? pathOf(c, to, undefined).split('.')[0] : undefined)
+  const region = options.in ?? regionOfTarget(c, options.to)
   if (!region) return [c.config]
   if (!c.nodes.has(region)) throw new Error(`${c.name}: "${region}" is not one of its regions`)
   return [nodeAt(c, region)]
@@ -464,6 +474,19 @@ function addDecoration(c: CompileContext, d: Decoration): void {
   }
 }
 
+/** The config of a machine with `@region` fields: one parallel region for each. */
+function regionsConfig(
+  regions: [string, EnumClass<State>][],
+  paths: Map<State, string[]>,
+  nodes: Map<string, StateConfig>,
+): MachineConfig {
+  const states = Object.fromEntries(
+    regions.map(([k, e]) => [k, { states: stateTree(e, k, paths, nodes) }]),
+  )
+  for (const [k] of regions) nodes.set(k, states[k]!)
+  return { type: 'parallel', states }
+}
+
 function compile(ctor: typeof Machine, self: object | undefined): Compiled {
   const decorations = decorationsOf(ctor)
   assertNoReserved(ctor, decorations)
@@ -471,21 +494,12 @@ function compile(ctor: typeof Machine, self: object | undefined): Compiled {
   const nodes = new Map<string, StateConfig>()
 
   const regions = decorations.filter(d => d.kind === 'region')
-  let config: MachineConfig
-  let root: Compiled['root']
-  if (regions.length) {
-    root = regions.map(r => [r.key, r.states])
-    config = {
-      type: 'parallel',
-      states: Object.fromEntries(
-        root.map(([k, s]) => [k, { states: stateTree(s, k, paths, nodes) }]),
-      ),
-    }
-    for (const [k] of root) nodes.set(k, config.states![k]!)
-  } else {
-    root = rootEnum(ctor, decorations)
-    config = { states: stateTree(root, '', paths, nodes) }
-  }
+  const root: Compiled['root'] = regions.length
+    ? regions.map(r => [r.key, r.states])
+    : rootEnum(ctor, decorations)
+  const config: MachineConfig = Array.isArray(root)
+    ? regionsConfig(root, paths, nodes)
+    : { states: stateTree(root, '', paths, nodes) }
   nodes.set('', config)
 
   const c: CompileContext = {
