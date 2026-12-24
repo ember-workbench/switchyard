@@ -99,6 +99,15 @@ function exporter(id: string) {
     ...(cfg.after ? { after: mapValues(cfg.after, (_ms, ts) => transitions(ts)) } : {}),
   })
 
+  /** A state without its child states. */
+  const stateOf = (cfg: StateConfig, path: string): XStateNode => ({
+    ...(cfg.type ? { type: cfg.type } : {}),
+    ...initialOf(cfg, Object.keys(cfg.states ?? {})),
+    ...actionsOf(cfg),
+    ...eventsOf(cfg),
+    ...invokes(cfg, path),
+  })
+
   const node = (cfg: StateConfig, path: string): XStateNode => {
     if (cfg.type === 'history')
       return {
@@ -106,17 +115,13 @@ function exporter(id: string) {
         history: cfg.history ?? 'shallow',
         ...(cfg.target ? { target: ref(cfg.target) } : {}),
       }
-    const keys = Object.keys(cfg.states ?? {})
-    return {
-      ...(cfg.type ? { type: cfg.type } : {}),
-      ...initialOf(cfg, keys),
-      ...actionsOf(cfg),
-      ...eventsOf(cfg),
-      ...invokes(cfg, path),
-      ...(keys.length
-        ? { states: mapValues(cfg.states!, (k, c) => node(c, path ? `${path}.${k}` : k)) }
-        : {}),
-    }
+    const out = stateOf(cfg, path)
+    // A loop, not a callback: each level of the config costs one stack frame.
+    const states: [string, XStateNode][] = []
+    for (const [k, c] of Object.entries(cfg.states ?? {}))
+      states.push([k, node(c, path ? `${path}.${k}` : k)])
+    if (states.length) out.states = Object.fromEntries(states)
+    return out
   }
   return node
 }
@@ -238,6 +243,16 @@ function importer(json: XStateNode, implementations: Implementations) {
   const kind = (n: XStateNode): StateConfig =>
     n.type && n.type !== 'atomic' && n.type !== 'compound' ? { type: n.type } : {}
 
+  /** A state without its child states. */
+  const stateOf = (n: XStateNode, path: string): StateConfig => ({
+    ...kind(n),
+    ...(n.initial ? { initial: n.initial } : {}),
+    ...actionsOf(n),
+    ...eventsOf(n, path),
+    ...delays(n, path),
+    ...(n.invoke ? { invoke: list(n.invoke).map(inv => invoke(inv, path)) } : {}),
+  })
+
   const node = (n: XStateNode, path: string): StateConfig => {
     if (n.type === 'history')
       return {
@@ -245,17 +260,14 @@ function importer(json: XStateNode, implementations: Implementations) {
         history: n.history ?? 'shallow',
         ...(n.target ? { target: resolve(path, n.target) } : {}),
       }
-    return {
-      ...kind(n),
-      ...(n.initial ? { initial: n.initial } : {}),
-      ...actionsOf(n),
-      ...eventsOf(n, path),
-      ...delays(n, path),
-      ...(n.invoke ? { invoke: list(n.invoke).map(inv => invoke(inv, path)) } : {}),
-      ...(n.states
-        ? { states: mapValues(n.states, (k, c) => node(c, path ? `${path}.${k}` : k)) }
-        : {}),
-    }
+    const out = stateOf(n, path)
+    if (!n.states) return out
+    // A loop, not a callback: each level of the config costs one stack frame.
+    const states: [string, StateConfig][] = []
+    for (const [k, c] of Object.entries(n.states))
+      states.push([k, node(c, path ? `${path}.${k}` : k)])
+    out.states = Object.fromEntries(states)
+    return out
   }
   return node
 }

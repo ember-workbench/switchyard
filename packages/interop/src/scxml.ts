@@ -306,21 +306,15 @@ function writeHistory(w: Writer, cfg: StateConfig, path: string, depth: number) 
 const tagOfState = (cfg: StateConfig) =>
   cfg.type === 'parallel' ? 'parallel' : cfg.type === 'final' ? 'final' : 'state'
 
-function writeNode(w: Writer, cfg: StateConfig, path: string, depth: number) {
-  if (cfg.after) throw new Error(`"${path}": after needs a delayed <send> and a datamodel`)
-  if (cfg.invoke) throw new Error(`"${path}": invoke is not supported`)
-  if (cfg.type === 'history') return writeHistory(w, cfg, path, depth)
+/** The start tag of a state, without its last `>`. */
+function startTag(cfg: StateConfig, path: string, depth: number) {
   const tag = tagOfState(cfg)
   const initial = tag === 'state' ? initialOf(cfg) : undefined
   const attrs = [
     `id="${esc(idOf(path))}"`,
     initial ? `initial="${esc(idOf(`${path}.${initial}`))}"` : '',
   ]
-  const open = `${pad(depth)}<${tag} ${attrs.filter(Boolean).join(' ')}`
-  const at = w.lines.push(`${open}>`)
-  writeBody(w, cfg, path, depth + 1)
-  if (w.lines.length === at) w.lines[at - 1] = `${open}/>`
-  else w.lines.push(`${pad(depth)}</${tag}>`)
+  return `${pad(depth)}<${tag} ${attrs.filter(Boolean).join(' ')}`
 }
 
 function writeBlock(w: Writer, tag: string, actions: Action[] | undefined, depth: number) {
@@ -328,17 +322,30 @@ function writeBlock(w: Writer, tag: string, actions: Action[] | undefined, depth
   w.lines.push(`${pad(depth)}<${tag}>`, ...logsOf(actions, depth + 1), `${pad(depth)}</${tag}>`)
 }
 
-function writeChildren(w: Writer, cfg: StateConfig, path: string, depth: number) {
-  for (const [k, c] of Object.entries(cfg.states ?? {}))
-    writeNode(w, c, path ? `${path}.${k}` : k, depth)
-}
-
-function writeBody(w: Writer, cfg: StateConfig, path: string, depth: number) {
+/** Writes what a state has before its child states. */
+function writeOwn(w: Writer, cfg: StateConfig, path: string, depth: number) {
   w.parentCfg.set(path, cfg)
   writeBlock(w, 'onentry', cfg.entry, depth)
   writeBlock(w, 'onexit', cfg.exit, depth)
   writeTransitions(w, cfg, depth)
-  writeChildren(w, cfg, path, depth)
+}
+
+function checkState(cfg: StateConfig, path: string) {
+  if (cfg.after) throw new Error(`"${path}": after needs a delayed <send> and a datamodel`)
+  if (cfg.invoke) throw new Error(`"${path}": invoke is not supported`)
+}
+
+function writeNode(w: Writer, cfg: StateConfig, path: string, depth: number) {
+  checkState(cfg, path)
+  if (cfg.type === 'history') return writeHistory(w, cfg, path, depth)
+  const open = startTag(cfg, path, depth)
+  const at = w.lines.push(`${open}>`)
+  writeOwn(w, cfg, path, depth + 1)
+  // The loop is here, not in a helper: each level of the config costs one stack frame.
+  for (const [k, c] of Object.entries(cfg.states ?? {}))
+    writeNode(w, c, path ? `${path}.${k}` : k, depth + 1)
+  if (w.lines.length === at) w.lines[at - 1] = `${open}/>`
+  else w.lines.push(`${pad(depth)}</${tagOfState(cfg)}>`)
 }
 
 function checkRoot(config: MachineConfig) {
@@ -365,7 +372,7 @@ export function toScxml(input: MachineClass | MachineConfig, name?: string): str
       `${initial ? ` initial="${esc(idOf(initial))}"` : ''}>`,
   )
   writeTransitions(w, config, 1)
-  writeChildren(w, config, '', 1)
+  for (const [k, c] of Object.entries(config.states ?? {})) writeNode(w, c, k, 1)
   w.lines.push('</scxml>')
   return `<?xml version="1.0" encoding="UTF-8"?>\n${w.lines.join('\n')}\n`
 }
