@@ -747,6 +747,8 @@ export abstract class Machine<S = State> {
   #parent?: Machine<unknown>
   #system = new Map<string, Machine<unknown>>()
   #spawned = new Map<string, Machine<unknown>>()
+  // Spawned machines whose id a later one took. They run until this machine stops.
+  #replaced = new Set<Machine<unknown>>()
   #invoked = new Map<string, Machine<unknown>>()
   // Subscribers, for changes that are not transitions (a spawn).
   #listenersOf = new Set<() => void>()
@@ -898,7 +900,8 @@ export abstract class Machine<S = State> {
   }
 
   stop(): this {
-    for (const child of this.#spawned.values()) child.stop()
+    for (const child of [...this.#replaced, ...this.#spawned.values()]) child.stop()
+    this.#replaced.clear()
     this.#spawned.clear()
     this.#interpreter?.stop()
     return this
@@ -908,6 +911,10 @@ export abstract class Machine<S = State> {
   spawn<M extends Machine<unknown>>(child: M, options: { id: string; systemId?: string }): M {
     // StatesOf<S> is a conditional type, which TypeScript measures as invariant in S.
     Machine[INTERNAL].adopt(this as Machine<unknown>, child, options.systemId)
+    const previous = this.#spawned.get(options.id)
+    // Not `previous.status`: that read is reactive, and the spawn dirties the machine below.
+    if (previous && previous !== child && previous.#interpreter?.status === 'active')
+      this.#replaced.add(previous)
     this.#spawned.set(options.id, child)
     child.start()
     // No transition happened, but `actors` changed: tell whoever is watching.

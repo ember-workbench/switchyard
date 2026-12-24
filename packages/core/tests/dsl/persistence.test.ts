@@ -106,6 +106,19 @@ describe('actors', () => {
   })
 })
 
+describe('two spawned machines with one id', () => {
+  it('both stop with the parent', async () => {
+    const { Uploader } = await import('./machines.standard.js')
+    const m = new Uploader()
+    const first = m.add('a')
+    const second = m.add('a')
+    expect(m.actors.get('a')).toBe(second)
+    expect(first.status).toBe('active')
+    m.stop()
+    expect([first.status, second.status]).toEqual(['stopped', 'stopped'])
+  })
+})
+
 describe('spawn notifies', () => {
   it('subscribers and reactivity, since the actor list changed', async () => {
     const { Uploader } = await import('./machines.standard.js')
