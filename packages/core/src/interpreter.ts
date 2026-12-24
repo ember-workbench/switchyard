@@ -493,6 +493,8 @@ export function createInterpreter(
       },
       send: e => send(e),
     }
+    // An id names one actor. The one that had it gets no more events, so it stops.
+    actors.get(id)?.stop()
     actors.set(id, actor)
     let result: unknown
     try {

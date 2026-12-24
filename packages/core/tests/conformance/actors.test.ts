@@ -56,6 +56,24 @@ describe('after', () => {
 })
 
 describe('invoke', () => {
+  it('stops an actor when a different state starts one with its id', () => {
+    const signals: AbortSignal[] = []
+    const cleanup = vi.fn()
+    const src = ({ signal }: { signal: AbortSignal }) => (signals.push(signal), cleanup)
+    const m = createInterpreter({
+      type: 'parallel',
+      states: {
+        left: { states: { a: { invoke: [{ id: 'load', src }] } } },
+        right: { states: { b: { invoke: [{ id: 'load', src }] } } },
+      },
+    }).start()
+    expect(signals.map(s => s.aborted)).toEqual([true, false])
+    expect(cleanup).toHaveBeenCalledTimes(1)
+    m.stop()
+    expect(signals.map(s => s.aborted)).toEqual([true, true])
+    expect(cleanup).toHaveBeenCalledTimes(2)
+  })
+
   it('a promise actor that resolves takes onDone, with its output on the event', async () => {
     const seen: unknown[] = []
     const m = createInterpreter({
