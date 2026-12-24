@@ -113,7 +113,7 @@ const ofInvoke = ({ onDone, onError }: InvokeConfig, id: string): Listed[] => [
 function transitionsOf(cfg: StateConfig, id: string, invokeIds: string[]): GraphTransition[] {
   const listed: Listed[] = [
     ...keyed(cfg.on, event => event),
-    ...(cfg.always ?? []).map((t): Listed => ['always', t]),
+    ...[...(cfg.always ?? [])].map((t): Listed => ['always', t]),
     ...keyed(cfg.after, delayEvent),
     ...(cfg.invoke ?? []).flatMap((inv, i) => ofInvoke(inv, invokeIds[i]!)),
   ]

@@ -1,3 +1,4 @@
+import type { TransitionConfig } from '@switchyard-ts/core'
 import { describe, expect, it } from 'vitest'
 import {
   describeInterface,
@@ -50,6 +51,13 @@ describe('toGraph', () => {
       { source: 'a', target: 'b', event: 'go', actions: [], label: 'go' },
     ])
   })
+})
+
+it('reads `always` as any iterable, as the interpreter does', () => {
+  const always = new Set([{ target: 'b' }]) as unknown as TransitionConfig[]
+  expect(toGraph({ states: { a: { always }, b: {} } }).transitions).toMatchObject([
+    { source: 'a', target: 'b', event: 'always' },
+  ])
 })
 
 describe('actions with no name', () => {
