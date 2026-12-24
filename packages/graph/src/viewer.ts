@@ -46,14 +46,20 @@ export async function mountDiagram(host: Element, machine: Machine<unknown>): Pr
     for (const el of host.querySelectorAll<SVGElement>('[data-state]'))
       el.classList.toggle('sy-active', active.has(el.dataset['state']!))
   }
+  const flashes = new Map<Element, ReturnType<typeof setTimeout>>()
   const offSubscribe = machine.subscribe(sync)
   const offInspect = machine.inspect(e => {
     if (e.type !== '@xstate.microstep') return
     for (const t of e.transitions) {
       const target = t.targets[0] ?? t.source
       const edge = edgeOf(host, t.source, target, e.event.type)
-      edge?.classList.add('sy-taken')
-      setTimeout(() => edge?.classList.remove('sy-taken'), 600)
+      if (!edge) continue
+      edge.classList.add('sy-taken')
+      clearTimeout(flashes.get(edge))
+      flashes.set(
+        edge,
+        setTimeout(() => edge.classList.remove('sy-taken'), 600),
+      )
     }
   })
   sync()

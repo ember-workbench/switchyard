@@ -106,6 +106,26 @@ it('flashes an eventless transition', async () => {
   await diagram().allTaken.should.eql(['go', 'always'])
 })
 
+it('keeps the flash of a transition that is taken again', async () => {
+  class Knob extends State {
+    declare private readonly brand: never
+    static Set = Knob.of('set')
+  }
+  class Dial extends Machine<Knob> {
+    @transition({ from: Knob.Set, to: Knob.Set }) turn() {}
+  }
+  const m = new Dial()
+  await mountDiagram(host(document.createElement('div')), m)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  m.turn()
+  vi.advanceTimersByTime(400)
+  m.turn()
+  vi.advanceTimersByTime(400)
+  await diagram().taken.should.equal('turn')
+  vi.advanceTimersByTime(200)
+  await diagram().taken.should.be.undefined()
+})
+
 it('<switchyard-diagram> draws the machine assigned to it', async () => {
   defineDiagramElement()
   const el = host(document.createElement('switchyard-diagram') as SwitchyardDiagram)
