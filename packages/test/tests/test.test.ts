@@ -263,6 +263,21 @@ describe('traces', () => {
     expect(fromTrace.report().guards).toEqual(tracked.report().guards)
   })
 
+  it('reads a trace of an older version, with a transition that the machine does not have now', () => {
+    const cov = coverage(Fetch)
+    cov.add({
+      machine: 'Fetch',
+      states: [['idle'], ['gone']],
+      events: [{ event: 'go', from: ['idle'], taken: [{ source: 'idle', target: 'gone' }] }],
+    })
+    const report = cov.report()
+    expect(report.states.covered).toBe(1)
+    expect(report.transitions.covered).toBe(0)
+    expect(String(report).split('\n').at(-1)).toBe(
+      '  guard branch not run: failed -> loading.$history: retry [hasRetriesLeft] (blocked)',
+    )
+  })
+
   it('ignores a trace of another machine', () => {
     const cov = coverage(Fetch)
     const m = new Fetch()

@@ -2,7 +2,13 @@
 // matchers for vitest/jest and QUnit, and a manual clock.
 import { isString } from '@sindresorhus/is'
 import { manualClock, type Machine, type Clock, type State } from '@switchyard-ts/core'
-import { states, toGraph, type GraphTransition, type MachineClass } from '@switchyard-ts/graph'
+import {
+  states,
+  toGraph,
+  type Graph,
+  type GraphTransition,
+  type MachineClass,
+} from '@switchyard-ts/graph'
 
 export { manualClock }
 
@@ -39,16 +45,19 @@ export interface PathOptions<M extends Machine<unknown>> {
 
 const internalEvent = /^(always|after |done: |error: )/
 
+/** The event methods of a machine class. */
+const eventsOf = (Class: MachineClass) => [
+  ...new Set(
+    toGraph(Class)
+      .transitions.map(t => t.event)
+      .filter(e => !internalEvent.test(e)),
+  ),
+]
+
 function setup<M extends Machine<unknown>>(create: () => M, options: PathOptions<M>) {
-  const events: ModelEvent[] = (
-    options.events ?? [
-      ...new Set(
-        toGraph(create().constructor as MachineClass)
-          .transitions.map(t => t.event)
-          .filter(e => !internalEvent.test(e)),
-      ),
-    ]
-  ).map(e => (isString(e) ? { type: e } : e))
+  const events = (options.events ?? eventsOf(create().constructor as MachineClass)).map(
+    (e): ModelEvent => (isString(e) ? { type: e } : e),
+  )
   const key = options.key ?? (m => m.snapshot().configuration.join(' '))
   // Replaying from a fresh machine keeps guards that read context honest.
   const replay = (steps: PathStep[]) => {
@@ -250,30 +259,119 @@ const handles = (pattern: string, event: string) =>
 const active = (leaves: string[], state: string) =>
   !state || leaves.some(l => l === state || l.startsWith(`${state}.`))
 
+type Edge = { source: string; target: string }
+type TracedEvent = MachineTrace['events'][number]
+
+const edgeKey = (t: Edge, event: string) => `${t.source}|${t.target}|${event}`
+const edgeOf = (t: GraphTransition): Edge => ({ source: t.source, target: t.target ?? t.source })
+const label = (t: GraphTransition) =>
+  `${t.source || '(root)'} -> ${t.target ?? t.source}: ${t.label}`
+
+/** What the traces are compared with: the parts of the graph, and how to find them. */
+interface Target {
+  states: string[]
+  transitions: GraphTransition[]
+  guarded: GraphTransition[]
+  /** Source, target and event → the labels of the transitions that have them. */
+  byKey: Map<string, string[]>
+  /** The event of the graph that a transition took: the event, its pattern, or `always`. */
+  eventTaken(t: Edge, event: string): string | undefined
+}
+
+function targetOf(graph: Graph): Target {
+  const { transitions } = graph
+  const byKey = new Map<string, string[]>()
+  for (const t of transitions) {
+    const k = edgeKey(edgeOf(t), t.event)
+    byKey.set(k, [...(byKey.get(k) ?? []), label(t)])
+  }
+  const patterns = [...new Set(transitions.map(t => t.event))]
+  return {
+    states: states(graph)
+      .slice(1)
+      .filter(s => s.type !== 'history')
+      .map(s => s.id),
+    transitions,
+    guarded: transitions.filter(t => t.guard),
+    byKey,
+    eventTaken: (t, event) =>
+      // An eventless step reports the event that led to it.
+      [event, ...patterns.filter(p => handles(p, event)), 'always'].find(e =>
+        byKey.has(edgeKey(t, e)),
+      ),
+  }
+}
+
+/** The states, the transitions and the guard branches that the traces reached, by label. */
+interface Reached {
+  states: Set<string>
+  transitions: Set<string>
+  guards: Set<string>
+}
+
+function reachStates(target: Target, reached: Reached, leaves: string[]) {
+  for (const leaf of leaves) {
+    const parts = leaf.split('.')
+    parts.forEach((_, i) => reached.states.add(parts.slice(0, i + 1).join('.')))
+  }
+  // The machine rests in the source of an eventless transition: its guard stopped it.
+  for (const g of target.guarded)
+    if (g.event === 'always' && active(leaves, g.source))
+      reached.guards.add(`${label(g)} (blocked)`)
+}
+
+/** The branch of guard `g` that an event ran, or undefined when it ran none. */
+function branchOf(target: Target, g: GraphTransition, e: TracedEvent): string | undefined {
+  const key = edgeKey(edgeOf(g), g.event)
+  if (e.taken.some(t => edgeKey(t, target.eventTaken(t, e.event) ?? '') === key)) return 'allowed'
+  return handles(g.event, e.event) && active(e.from, g.source) ? 'blocked' : undefined
+}
+
+function reachEvent(target: Target, reached: Reached, e: TracedEvent) {
+  for (const t of e.taken) {
+    const event = target.eventTaken(t, e.event)
+    if (event === undefined) continue
+    for (const l of target.byKey.get(edgeKey(t, event))!) reached.transitions.add(l)
+  }
+  for (const g of target.guarded) {
+    const branch = branchOf(target, g, e)
+    if (branch) reached.guards.add(`${label(g)} (${branch})`)
+  }
+}
+
+const count = (all: string[], reached: Set<string>) => ({
+  covered: all.filter(x => reached.has(x)).length,
+  total: all.length,
+  missing: all.filter(x => !reached.has(x)),
+})
+
+function reportOf(target: Target, traces: MachineTrace[]): CoverageReport {
+  const reached: Reached = { states: new Set(), transitions: new Set(), guards: new Set() }
+  for (const trace of traces) {
+    for (const leaves of trace.states) reachStates(target, reached, leaves)
+    for (const e of trace.events) reachEvent(target, reached, e)
+  }
+  const branches = target.guarded.flatMap(g => [`${label(g)} (allowed)`, `${label(g)} (blocked)`])
+  const report = {
+    states: count(target.states, reached.states),
+    transitions: count(target.transitions.map(label), reached.transitions),
+    guards: count(branches, reached.guards),
+  }
+  return { ...report, toString: () => reportText(report) }
+}
+
+const reportText = ({ states, transitions, guards }: Omit<CoverageReport, 'toString'>) =>
+  `states ${states.covered}/${states.total}, transitions ${transitions.covered}/${transitions.total}, guards ${guards.covered}/${guards.total}` +
+  [
+    ...states.missing.map(s => `\n  state not reached: ${s}`),
+    ...transitions.missing.map(t => `\n  transition not taken: ${t}`),
+    ...guards.missing.map(g => `\n  guard branch not run: ${g}`),
+  ].join('')
+
 /** Which of a machine class's states, transitions and guard branches the tracked machines reached. */
 export function coverage(Class: MachineClass) {
   const graph = toGraph(Class)
-  const allStates = states(graph)
-    .slice(1)
-    .filter(s => s.type !== 'history')
-    .map(s => s.id)
-  const label = (t: (typeof graph.transitions)[number]) =>
-    `${t.source || '(root)'} -> ${t.target ?? t.source}: ${t.label}`
-  const byKey = new Map<string, string[]>()
-  for (const t of graph.transitions) {
-    const k = `${t.source}|${t.target ?? t.source}|${t.event}`
-    byKey.set(k, [...(byKey.get(k) ?? []), label(t)])
-  }
-  const guarded = graph.transitions.filter(t => t.guard)
-  const sameEdge = (t: { source: string; target: string }, g: GraphTransition) =>
-    t.source === g.source && t.target === (g.target ?? g.source)
-  const patterns = [...new Set(graph.transitions.map(t => t.event))]
-  /** The event of the graph that a transition took: the event, its pattern, or `always`. */
-  const eventTaken = (t: { source: string; target: string }, event: string) =>
-    // An eventless step reports the event that led to it.
-    [event, ...patterns.filter(p => handles(p, event)), 'always'].find(e =>
-      byKey.has(`${t.source}|${t.target}|${e}`),
-    )
+  const target = targetOf(graph)
   const traces: MachineTrace[] = []
   const name = graph.name
 
@@ -291,63 +389,7 @@ export function coverage(Class: MachineClass) {
     },
     /** What the tracked machines and the added traces have reached so far. */
     report(): CoverageReport {
-      const seenStates = new Set<string>()
-      const seenTransitions = new Set<string>()
-      const seenGuards = new Set<string>()
-      for (const trace of traces) {
-        for (const leaves of trace.states) {
-          for (const leaf of leaves) {
-            const parts = leaf.split('.')
-            parts.forEach((_, i) => seenStates.add(parts.slice(0, i + 1).join('.')))
-          }
-          // The machine rests in the source of an eventless transition: its guard stopped it.
-          for (const g of guarded)
-            if (g.event === 'always' && active(leaves, g.source))
-              seenGuards.add(`${label(g)} (blocked)`)
-        }
-        for (const e of trace.events) {
-          for (const t of e.taken) {
-            const event = eventTaken(t, e.event)
-            for (const l of byKey.get(`${t.source}|${t.target}|${event}`) ?? [])
-              seenTransitions.add(l)
-          }
-          for (const g of guarded) {
-            const took = e.taken.some(t => sameEdge(t, g) && eventTaken(t, e.event) === g.event)
-            if (took) seenGuards.add(`${label(g)} (allowed)`)
-            else if (handles(g.event, e.event) && active(e.from, g.source))
-              seenGuards.add(`${label(g)} (blocked)`)
-          }
-        }
-      }
-      const transitions = [...byKey.values()].flat()
-      const branches = guarded.flatMap(g => [`${label(g)} (allowed)`, `${label(g)} (blocked)`])
-      const report = {
-        states: {
-          covered: allStates.filter(s => seenStates.has(s)).length,
-          total: allStates.length,
-          missing: allStates.filter(s => !seenStates.has(s)),
-        },
-        transitions: {
-          covered: transitions.filter(t => seenTransitions.has(t)).length,
-          total: transitions.length,
-          missing: graph.transitions.map(label).filter(t => !seenTransitions.has(t)),
-        },
-        guards: {
-          covered: branches.filter(b => seenGuards.has(b)).length,
-          total: branches.length,
-          missing: branches.filter(b => !seenGuards.has(b)),
-        },
-      }
-      return {
-        ...report,
-        toString: () =>
-          `states ${report.states.covered}/${report.states.total}, transitions ${report.transitions.covered}/${report.transitions.total}, guards ${report.guards.covered}/${report.guards.total}` +
-          [
-            ...report.states.missing.map(s => `\n  state not reached: ${s}`),
-            ...report.transitions.missing.map(t => `\n  transition not taken: ${t}`),
-            ...report.guards.missing.map(g => `\n  guard branch not run: ${g}`),
-          ].join(''),
-      }
+      return reportOf(target, traces)
     },
   }
 }
