@@ -38,6 +38,10 @@ export interface ModelTest<H> {
 
 const key = (state: string[]) => state.join(' ')
 
+/** The text of a thrown value. A check can throw a value that is not an Error. */
+const messageOf = (error: unknown) =>
+  (error as { message?: unknown } | null | undefined)?.message ?? String(error)
+
 /**
  * One test per path through the model machine. Throws up front if an event on any path has no
  * driver in `events`, or a state it reaches has no check in `states`.
@@ -78,7 +82,7 @@ export function modelTests<M extends Machine<unknown>, H>(
         try {
           await options.states[key(state)]!(harness)
         } catch (error) {
-          throw new Error(`${after}, expected ${key(state)}: ${(error as Error).message}`, {
+          throw new Error(`${after}, expected ${key(state)}: ${messageOf(error)}`, {
             cause: error,
           })
         }
@@ -89,7 +93,7 @@ export function modelTests<M extends Machine<unknown>, H>(
             await matchScreen!(harness, ref, leaf)
           } catch (error) {
             throw new Error(
-              `${after}, the screen of ${leaf} does not match ${ref}: ${(error as Error).message}`,
+              `${after}, the screen of ${leaf} does not match ${ref}: ${messageOf(error)}`,
               { cause: error },
             )
           }
