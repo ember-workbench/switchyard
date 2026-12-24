@@ -2,7 +2,7 @@
 // matchers for vitest/jest and QUnit, and a manual clock.
 import { isString } from '@sindresorhus/is'
 import { manualClock, type Machine, type Clock, type State } from '@switchyard-ts/core'
-import { states, toGraph, type MachineClass } from '@switchyard-ts/graph'
+import { states, toGraph, type GraphTransition, type MachineClass } from '@switchyard-ts/graph'
 
 export { manualClock }
 
@@ -259,6 +259,11 @@ export function coverage(Class: MachineClass) {
     byKey.set(k, [...(byKey.get(k) ?? []), label(t)])
   }
   const guarded = graph.transitions.filter(t => t.guard)
+  const sameEdge = (t: { source: string; target: string }, g: GraphTransition) =>
+    t.source === g.source && t.target === (g.target ?? g.source)
+  // An eventless step reports the event that led to it.
+  const tookAlways = (e: MachineTrace['events'][number], g: GraphTransition) =>
+    e.taken.some(t => sameEdge(t, g) && !byKey.has(`${t.source}|${t.target}|${e.event}`))
   const traces: MachineTrace[] = []
   const name = graph.name
 
@@ -280,11 +285,16 @@ export function coverage(Class: MachineClass) {
       const seenTransitions = new Set<string>()
       const seenGuards = new Set<string>()
       for (const trace of traces) {
-        for (const leaves of trace.states)
+        for (const leaves of trace.states) {
           for (const leaf of leaves) {
             const parts = leaf.split('.')
             parts.forEach((_, i) => seenStates.add(parts.slice(0, i + 1).join('.')))
           }
+          // The machine rests in the source of an eventless transition: its guard stopped it.
+          for (const g of guarded)
+            if (g.event === 'always' && active(leaves, g.source))
+              seenGuards.add(`${label(g)} (blocked)`)
+        }
         for (const e of trace.events) {
           for (const t of e.taken) {
             const exact = byKey.get(`${t.source}|${t.target}|${e.event}`)
@@ -293,10 +303,9 @@ export function coverage(Class: MachineClass) {
               seenTransitions.add(l)
           }
           for (const g of guarded) {
+            if (g.event === 'always' && tookAlways(e, g)) seenGuards.add(`${label(g)} (allowed)`)
             if (g.event !== e.event || !active(e.from, g.source)) continue
-            const took = e.taken.some(
-              t => t.source === g.source && t.target === (g.target ?? g.source),
-            )
+            const took = e.taken.some(t => sameEdge(t, g))
             seenGuards.add(`${label(g)} (${took ? 'allowed' : 'blocked'})`)
           }
         }

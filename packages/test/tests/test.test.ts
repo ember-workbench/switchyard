@@ -1,4 +1,4 @@
-import { after, history, Machine, State, transition } from '@switchyard-ts/core'
+import { after, always, history, Machine, State, transition } from '@switchyard-ts/core'
 import { describe, expect, it, vi } from 'vitest'
 import {
   coverage,
@@ -180,6 +180,29 @@ describe('coverage of guards', () => {
     expect(cov.report().guards.missing).toEqual(['(root) -> idle: reset [ready] (blocked)'])
     m.ready = false
     m.reset()
+    expect(cov.report().guards).toEqual({ covered: 2, total: 2, missing: [] })
+  })
+
+  it('counts the guard of an eventless transition: blocked when the machine rests in its state', () => {
+    class Check extends Machine<FetchState> {
+      @transition({ from: FetchState.Idle, to: FetchState.Failed }) fail() {}
+      @always({ from: FetchState.Failed, to: FetchState.Done, guard: 'lost' }) give() {}
+      get lost() {
+        return lost
+      }
+    }
+    let lost = true
+    const cov = coverage(Check)
+    const first = new Check()
+    cov.track(first)
+    first.fail()
+    expect(first.state).toBe(FetchState.Done)
+    const label = 'failed -> done: always [lost] / give'
+    expect(cov.report().guards.missing).toEqual([`${label} (blocked)`])
+    lost = false
+    const second = new Check()
+    cov.track(second)
+    second.fail()
     expect(cov.report().guards).toEqual({ covered: 2, total: 2, missing: [] })
   })
 
