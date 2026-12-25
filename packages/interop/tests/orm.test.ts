@@ -126,6 +126,11 @@ describe('toDrizzle', () => {
     expect(source).toContain("textAlign: editorTextAlign('text_align').notNull().default('left'),")
   })
 
+  it('uses the path of the first leaf as the default', () => {
+    const nested = { states: { a: { initial: 'c', states: { b: {}, c: { states: { d: {} } } } } } }
+    expect(toDrizzle(nested)).toContain(".default('a.c.d'),")
+  })
+
   it('uses the table name from the options', () => {
     expect(toDrizzle(Order, { table: 'purchase' })).toContain(
       "export const purchase = pgTable('purchase', {",

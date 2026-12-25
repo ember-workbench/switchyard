@@ -10,6 +10,7 @@ import type {
   StateConfig,
   TransitionConfig,
 } from '@switchyard-ts/core'
+import { joinPath, targetField } from './xstate.js'
 
 const SCXML_NS = 'http://www.w3.org/2005/07/scxml'
 const SY_NS = 'https://ember-workbench.dev/switchyard'
@@ -68,7 +69,7 @@ function indexStates(root: XmlNode): Pick<Doc, 'pathOf' | 'ids'> {
       const key = parentId && id.startsWith(`${parentId}.`) ? id.slice(parentId.length + 1) : id
       if (key.includes('.'))
         throw new Error(`State id "${id}" contains "." outside its parent's id prefix`)
-      const path = parentPath ? `${parentPath}.${key}` : key
+      const path = joinPath(parentPath, key)
       ids.set(c, id)
       pathOf.set(id, path)
       assign(c, id, path)
@@ -128,7 +129,7 @@ function transitionOf(doc: Doc, t: XmlNode): [string | undefined, TransitionConf
   return [
     a['event'] ? descriptorOf(doc, a['event']) : undefined,
     {
-      ...(targets.length ? { target: targets.length === 1 ? targets[0]! : targets } : {}),
+      ...targetField(targets),
       ...(guard ? { guard } : {}),
       ...(actions.length ? { actions } : {}),
       // SCXML's default type is external: a descendant target re-enters the source.
@@ -213,8 +214,7 @@ function buildState(doc: Doc, n: XmlNode): StateConfig {
   const tag = tagOf(n)!
   if (tag === 'history') return historyState(doc, n)
   const out: StateConfig = {}
-  if (tag === 'parallel') out.type = 'parallel'
-  if (tag === 'final') out.type = 'final'
+  if (tag === 'parallel' || tag === 'final') out.type = tag
   const initial = firstChildKey(doc, {
     node: n,
     list: attrsOf(n)['initial'],
@@ -261,12 +261,17 @@ const idOf = (path: string) => path.replace(/\$/g, '_')
 const logsOf = (actions: Action[] | undefined, depth: number) =>
   (actions ?? []).map(a => `${pad(depth)}<log label="${esc(a.name)}"/>`)
 
+function condOf(guard: Guard | undefined): string {
+  if (!guard) return ''
+  if (!guard.name) throw new Error('An unnamed guard cannot be written as a cond')
+  return `cond="${esc(guard.name)}"`
+}
+
 function transitionAttrs(event: string | undefined, t: TransitionConfig): string[] {
   const targets = [t.target ?? []].flat()
-  if (t.guard && !t.guard.name) throw new Error('An unnamed guard cannot be written as a cond')
   return [
     event !== undefined ? `event="${esc(event)}"` : '',
-    t.guard ? `cond="${esc(t.guard.name)}"` : '',
+    condOf(t.guard),
     targets.length ? `target="${esc(targets.map(idOf).join(' '))}"` : '',
     targets.length && !t.reenter ? 'type="internal"' : '',
   ].filter(Boolean)
@@ -295,7 +300,8 @@ const initialOf = (cfg: StateConfig) => {
 
 function writeHistory(w: Writer, cfg: StateConfig, path: string, depth: number) {
   const parent = path.includes('.') ? path.slice(0, path.lastIndexOf('.')) : ''
-  const fallback = cfg.target ?? (parent ? `${parent}.${initialOf(w.parentCfg.get(parent)!)}` : '')
+  const initial = initialOf(w.parentCfg.get(parent)!)
+  const fallback = cfg.target ?? (parent ? `${parent}.${initial}` : `${initial}`)
   w.lines.push(
     `${pad(depth)}<history id="${esc(idOf(path))}" type="${cfg.history ?? 'shallow'}">`,
     `${pad(depth + 1)}<transition target="${esc(idOf(fallback))}"/>`,
@@ -306,21 +312,15 @@ function writeHistory(w: Writer, cfg: StateConfig, path: string, depth: number) 
 const tagOfState = (cfg: StateConfig) =>
   cfg.type === 'parallel' ? 'parallel' : cfg.type === 'final' ? 'final' : 'state'
 
-function writeNode(w: Writer, cfg: StateConfig, path: string, depth: number) {
-  if (cfg.after) throw new Error(`"${path}": after needs a delayed <send> and a datamodel`)
-  if (cfg.invoke) throw new Error(`"${path}": invoke is not supported`)
-  if (cfg.type === 'history') return writeHistory(w, cfg, path, depth)
+/** The start tag of a state, without its last `>`. */
+function startTag(cfg: StateConfig, path: string, depth: number) {
   const tag = tagOfState(cfg)
   const initial = tag === 'state' ? initialOf(cfg) : undefined
   const attrs = [
     `id="${esc(idOf(path))}"`,
     initial ? `initial="${esc(idOf(`${path}.${initial}`))}"` : '',
   ]
-  const open = `${pad(depth)}<${tag} ${attrs.filter(Boolean).join(' ')}`
-  const at = w.lines.push(`${open}>`)
-  writeBody(w, cfg, path, depth + 1)
-  if (w.lines.length === at) w.lines[at - 1] = `${open}/>`
-  else w.lines.push(`${pad(depth)}</${tag}>`)
+  return `${pad(depth)}<${tag} ${attrs.filter(Boolean).join(' ')}`
 }
 
 function writeBlock(w: Writer, tag: string, actions: Action[] | undefined, depth: number) {
@@ -328,17 +328,32 @@ function writeBlock(w: Writer, tag: string, actions: Action[] | undefined, depth
   w.lines.push(`${pad(depth)}<${tag}>`, ...logsOf(actions, depth + 1), `${pad(depth)}</${tag}>`)
 }
 
-function writeChildren(w: Writer, cfg: StateConfig, path: string, depth: number) {
-  for (const [k, c] of Object.entries(cfg.states ?? {}))
-    writeNode(w, c, path ? `${path}.${k}` : k, depth)
-}
-
-function writeBody(w: Writer, cfg: StateConfig, path: string, depth: number) {
+/** Writes what a state has before its child states. */
+function writeOwn(w: Writer, cfg: StateConfig, path: string, depth: number) {
   w.parentCfg.set(path, cfg)
   writeBlock(w, 'onentry', cfg.entry, depth)
   writeBlock(w, 'onexit', cfg.exit, depth)
   writeTransitions(w, cfg, depth)
-  writeChildren(w, cfg, path, depth)
+}
+
+function checkState(cfg: StateConfig, path: string) {
+  if (/\s/.test(path))
+    throw new Error(`State "${path}" has a space, and an SCXML id cannot have one`)
+  if (cfg.after) throw new Error(`"${path}": after needs a delayed <send> and a datamodel`)
+  if (cfg.invoke) throw new Error(`"${path}": invoke is not supported`)
+}
+
+function writeNode(w: Writer, cfg: StateConfig, path: string, depth: number) {
+  checkState(cfg, path)
+  if (cfg.type === 'history') return writeHistory(w, cfg, path, depth)
+  const open = startTag(cfg, path, depth)
+  const at = w.lines.push(`${open}>`)
+  writeOwn(w, cfg, path, depth + 1)
+  // The loop is here, not in a helper: each level of the config costs one stack frame.
+  for (const [k, c] of Object.entries(cfg.states ?? {}))
+    writeNode(w, c, joinPath(path, k), depth + 1)
+  if (w.lines.length === at) w.lines[at - 1] = `${open}/>`
+  else w.lines.push(`${pad(depth)}</${tagOfState(cfg)}>`)
 }
 
 function checkRoot(config: MachineConfig) {
@@ -346,6 +361,15 @@ function checkRoot(config: MachineConfig) {
     throw new Error('A parallel root has no SCXML form; wrap it in a <parallel> state')
   if (config.entry?.length || config.exit?.length || config.after || config.invoke)
     throw new Error('Root entry, exit, after and invoke have no SCXML form')
+}
+
+function rootTag(title: string | undefined, initial: string | undefined): string {
+  const attrs = [
+    `xmlns="${SCXML_NS}" xmlns:sy="${SY_NS}" sy:descriptors="exact" version="1.0"`,
+    title === undefined ? '' : `name="${esc(title)}"`,
+    initial ? `initial="${esc(idOf(initial))}"` : '',
+  ]
+  return `<scxml ${attrs.filter(Boolean).join(' ')}>`
 }
 
 /**
@@ -358,14 +382,10 @@ export function toScxml(input: MachineClass | MachineConfig, name?: string): str
   const config = isClass ? input.toConfig() : input
   checkRoot(config)
   const w: Writer = { lines: [], parentCfg: new Map([['', config]]) }
-  const initial = initialOf(config)
-  w.lines.push(
-    `<scxml xmlns="${SCXML_NS}" xmlns:sy="${SY_NS}" sy:descriptors="exact" version="1.0"` +
-      `${name || isClass ? ` name="${esc(name ?? (input as MachineClass).name)}"` : ''}` +
-      `${initial ? ` initial="${esc(idOf(initial))}"` : ''}>`,
-  )
+  const title = isClass ? (name ?? input.name) : name || undefined
+  w.lines.push(rootTag(title, initialOf(config)))
   writeTransitions(w, config, 1)
-  writeChildren(w, config, '', 1)
+  for (const [k, c] of Object.entries(config.states ?? {})) writeNode(w, c, k, 1)
   w.lines.push('</scxml>')
   return `<?xml version="1.0" encoding="UTF-8"?>\n${w.lines.join('\n')}\n`
 }

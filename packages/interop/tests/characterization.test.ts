@@ -185,7 +185,7 @@ describe('fromXState characterization', () => {
                   "target": "b",
                 },
               ],
-              "NaN": [
+              "slow": [
                 {
                   "target": "b",
                 },
@@ -313,6 +313,10 @@ describe('toClassSource characterization', () => {
 
         // TODO: guard "two words" is not a getter name
 
+        get delayGetter(): number {
+          return 0 // TODO: the "delayGetter" delay
+        }
+
         @transition({ from: RichState.Idle, to: RichState.Busy, guard: 'ok', reenter: true })
         go() {
           // xstate actions: log, log2
@@ -340,13 +344,13 @@ describe('toClassSource characterization', () => {
         afterDelayGetterIdle() {}
 
         @onEntry(RichState.Idle)
-        start() {}
+        startAction() {}
 
         @onEntry(RichState.Idle)
         WakeUp() {}
 
         @onExit(RichState.Idle)
-        stop() {}
+        stopAction() {}
 
         @invoke(RichState.Idle, { id: 'fetchId', onDone: RichState.Busy, onError: RichState.Idle })
         async fetch(_signal: AbortSignal) {
@@ -396,7 +400,7 @@ describe('toClassSource characterization', () => {
         @region(ParRight) accessor right!: ParRight
 
         @transition({ in: 'left', from: ParLeft.L1, to: ParLeft.L2 })
-        @transition({ in: 'left', from: ParRight.R1, to: ParLeft.L2 })
+        @transition({ from: ParRight.R1, to: ParLeft.L2 })
         go() {}
 
         @onEntry(ParLeft.L2, { in: 'left' })
