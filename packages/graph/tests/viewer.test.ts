@@ -140,6 +140,82 @@ it('flashes an eventless transition', async () => {
   await diagram().allTaken.should.eql(['go', 'always'])
 })
 
+/** From `Idle`, `go` enters `Ready`. A machine adds its own transitions from `Ready` to `Failed`. */
+class Job extends State {
+  declare private readonly brand: never
+  static Idle = Job.of('idle')
+  static Ready = Job.of('ready')
+  static Failed = Job.of('failed')
+}
+abstract class Work extends Machine<Job> {
+  @transition({ from: Job.Idle, to: Job.Ready }) go() {}
+  get broken() {
+    return false
+  }
+}
+
+/** The edges that flash after `events`, in document order. */
+async function taken(m: Machine<unknown>, ...events: string[]) {
+  await mountDiagram(host(document.createElement('div')), m)
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  for (const event of events) m.send(event)
+  return diagram().allTaken()
+}
+
+it('flashes the transition whose event descriptor matches the event', async () => {
+  class Descriptors extends Work {
+    @always({ from: Job.Ready, to: Job.Failed, guard: 'broken' }) check() {}
+    @transition({ event: 'err.*', from: Job.Ready, to: Job.Failed }) onErr() {}
+    @transition({ event: 'halt abort.now', from: Job.Ready, to: Job.Failed }) onHalt() {}
+    @transition({ event: '*', from: Job.Ready, to: Job.Failed }) onAny() {}
+  }
+  for (const [event, edge] of [
+    ['err.disk', 'err.*'],
+    ['err', 'err.*'],
+    ['abort.now', 'halt abort.now'],
+    ['error', '*'],
+  ] as const) {
+    expect(await taken(new Descriptors(), 'go', event), event).toEqual(['go', edge])
+    vi.useRealTimers()
+    document.body.replaceChildren()
+  }
+})
+
+it('flashes the first transition that matches, as the interpreter selects it', async () => {
+  class Order extends Work {
+    @transition({ event: '*', from: Job.Ready, to: Job.Failed }) onAny() {}
+    @transition({ event: 'err', from: Job.Ready, to: Job.Failed }) onErr() {}
+  }
+  expect(await taken(new Order(), 'go', 'err')).toEqual(['go', '*'])
+})
+
+it('flashes `always` when an event of the same name or a wildcard goes between the same states', async () => {
+  class Eventless extends Work {
+    @transition({ event: '*', from: Job.Ready, to: Job.Failed }) onAny() {}
+    @always({ from: Job.Ready, to: Job.Failed }) settle() {}
+  }
+  expect(await taken(new Eventless(), 'go')).toEqual(['go', 'always'])
+  vi.useRealTimers()
+  document.body.replaceChildren()
+
+  class SameEvent extends Machine<Job> {
+    @transition({ from: [Job.Idle], to: Job.Ready }) go() {}
+    @transition({ event: 'go', from: Job.Ready, to: Job.Failed }) again() {}
+    @always({ from: Job.Ready, to: Job.Failed }) settle() {}
+  }
+  expect(await taken(new SameEvent(), 'go')).toEqual(['go', 'always'])
+})
+
+it('does not read the name of a delay or an actor as an event descriptor', async () => {
+  class Named extends Work {
+    @invoke(Job.Ready, { onDone: Job.Failed }) load() {
+      return new Promise<void>(() => {})
+    }
+    @transition({ event: 'load', from: Job.Ready, to: Job.Failed }) reload() {}
+  }
+  expect(await taken(new Named(), 'go', 'load')).toEqual(['go', 'load'])
+})
+
 it('keeps the flash of a transition that is taken again', async () => {
   class Knob extends State {
     declare private readonly brand: never

@@ -28,14 +28,34 @@ function edgeEvent(type: string): string {
   return /^\d+$/.test(delay) ? `after ${delay}ms` : `after ${delay}`
 }
 
-/** The edge of a transition that `event` took. An eventless transition has the edge `always`. */
-function edgeOf(host: Element, source: string, target: string, event: string): Element | null {
+/** The names that the diagram gives to delays and actors. They are not event descriptors. */
+const OWN_NAME = /^(after|done:|error:) /
+
+/** True when `descriptors` match `type`, as the interpreter matches the keys of `on`. */
+const describes = (descriptors: string, type: string) =>
+  descriptors.split(/\s+/).some(d => {
+    if (d === '*' || d === type) return true
+    return d.endsWith('.*') && `${type}.`.startsWith(d.slice(0, -1))
+  })
+
+/**
+ * The edge of a transition. `event` is the event that selected it, or undefined for an eventless
+ * transition, which has the edge `always`. As in the interpreter, the first match is the one.
+ */
+function edgeOf(
+  host: Element,
+  source: string,
+  target: string,
+  event: string | undefined,
+): Element | undefined {
   const between = `[data-source="${attr(source)}"][data-target="${attr(target)}"]`
-  return (
-    host.querySelector(`${between}[data-event="${attr(edgeEvent(event))}"]`) ??
-    host.querySelector(`${between}[data-event="always"]`) ??
-    host.querySelector(between)
-  )
+  const edges = [...host.querySelectorAll<SVGElement>(between)]
+  const named = (test: (name: string) => boolean) => edges.find(e => test(e.dataset['event']!))
+  const selected =
+    event === undefined
+      ? undefined
+      : named(name => name === edgeEvent(event) || (!OWN_NAME.test(name) && describes(name, event)))
+  return selected ?? named(name => name === 'always') ?? edges[0]
 }
 
 /** Draws `machine` into `host` and keeps it live. Resolves to a function that stops updating. */
@@ -48,11 +68,16 @@ export async function mountDiagram(host: Element, machine: Machine<unknown>): Pr
   }
   const flashes = new Map<Element, ReturnType<typeof setTimeout>>()
   const offSubscribe = machine.subscribe(sync)
+  // An event selects the transitions of its first microstep only. The next ones are eventless.
+  let event: string | undefined
   const offInspect = machine.inspect(e => {
+    if (e.type === '@xstate.event') event = e.event.type
     if (e.type !== '@xstate.microstep') return
+    const selector = event
+    event = undefined
     for (const t of e.transitions) {
       const target = t.targets[0] ?? t.source
-      const edge = edgeOf(host, t.source, target, e.event.type)
+      const edge = edgeOf(host, t.source, target, selector)
       if (!edge) continue
       edge.classList.add('sy-taken')
       clearTimeout(flashes.get(edge))
