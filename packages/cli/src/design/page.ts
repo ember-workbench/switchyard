@@ -54,19 +54,39 @@ function href(link: { label: string; href: string }): string {
   return `<a href="${esc(link.href)}">${esc(link.label)}</a>`
 }
 
-/**
- * The page for a design, from its analysis and the page script. When the repo has a skillsaw
- * livery, the page uses its name, logo, colours and fonts.
- */
-export function page(dir: string, result: Analysis, bundle: string, run?: RunSummary): string {
-  const livery = findLivery(dir)
-  const screens = run?.screens ?? screenResults(result)
+/** The table rows of the transitions, with the reason of each. */
+function transitionRows(result: Analysis): string {
+  return result.graph.transitions
+    .map(t => {
+      const guard = t.guard ? ` <code>[${esc(t.guard)}]</code>` : ''
+      const reason = result.reasons[`${t.event}@${t.source}`] ?? ''
+      return `<tr><td><code>${esc(t.source || 'root')}</code></td><td><code>${esc(t.event)}</code>${guard}</td><td><code>${esc(t.target ?? '(stays)')}</code></td><td>${esc(reason)}</td></tr>`
+    })
+    .join('')
+}
+
+/** The table rows of the changelog. */
+function changelogRows(log: Analysis['changelog']): string {
+  return log
+    .map(
+      r =>
+        `<tr><td class="num">${esc(r.date)}</td><td>${esc(r.author)}</td><td>${esc(r.change)}</td></tr>`,
+    )
+    .join('')
+}
+
+/** The chart, with the result of each screen on the state that it belongs to. */
+function resultSvg(result: Analysis, screens: ScreenResult[]): string {
   const resultOf = new Map(screens.map(s => [s.state, s.result]))
-  const svg = result.svg
+  return result.svg
     .replace(/<style>.*?<\/style>/gs, '')
     .replace(/data-state="([^"]*)"/g, (all, id: string) =>
       resultOf.has(id) ? `${all} data-result="${resultOf.get(id)}"` : all,
     )
+}
+
+/** The analysis as the JSON that the page script reads. */
+function pageData(result: Analysis): string {
   const {
     svg: _svg,
     problems: _problems,
@@ -75,14 +95,25 @@ export function page(dir: string, result: Analysis, bundle: string, run?: RunSum
     source: _source,
     ...data
   } = result
+  return JSON.stringify(data).replace(/</g, '\\u003c')
+}
+
+/** What a page needs, apart from the design folder. */
+interface PageParts {
+  dir: string
+  result: Analysis
+  bundle: string
+  run: RunSummary | undefined
+  screens: ScreenResult[]
+  svg: string
+}
+
+/** The text of each `{{KEY}}` of the template. */
+function pageValues({ dir, result, bundle, run, screens, svg }: PageParts): Record<string, string> {
+  const livery = findLivery(dir)
   const states = (svg.match(/data-state="/g) ?? []).length
-  const rows = result.graph.transitions.map(t => {
-    const guard = t.guard ? ` <code>[${esc(t.guard)}]</code>` : ''
-    const reason = result.reasons[`${t.event}@${t.source}`] ?? ''
-    return `<tr><td><code>${esc(t.source || 'root')}</code></td><td><code>${esc(t.event)}</code>${guard}</td><td><code>${esc(t.target ?? '(stays)')}</code></td><td>${esc(reason)}</td></tr>`
-  })
   const log = result.changelog
-  const values: Record<string, string> = {
+  return {
     TITLE: esc(result.title),
     NAME: esc(result.name),
     SUMMARY: esc(result.summary),
@@ -98,18 +129,22 @@ export function page(dir: string, result: Analysis, bundle: string, run?: RunSum
     LIVERY: liveryHead(livery),
     UI: readFileSync(join(dir, 'ui.html'), 'utf8'),
     SVG: svg,
-    TRANSITIONS: rows.join(''),
+    TRANSITIONS: transitionRows(result),
     SCREENS: screens.map(screenRow).join(''),
     RUN: runLine(run, result),
-    CHANGELOG: log
-      .map(
-        r =>
-          `<tr><td class="num">${esc(r.date)}</td><td>${esc(r.author)}</td><td>${esc(r.change)}</td></tr>`,
-      )
-      .join(''),
-    DATA: JSON.stringify(data).replace(/</g, '\\u003c'),
+    CHANGELOG: changelogRows(log),
+    DATA: pageData(result),
     BUNDLE: bundle,
   }
+}
+
+/**
+ * The page for a design, from its analysis and the page script. When the repo has a skillsaw
+ * livery, the page uses its name, logo, colours and fonts.
+ */
+export function page(dir: string, result: Analysis, bundle: string, run?: RunSummary): string {
+  const screens = run?.screens ?? screenResults(result)
+  const values = pageValues({ dir, result, bundle, run, screens, svg: resultSvg(result, screens) })
   const template = readFileSync(join(assets, 'player.html'), 'utf8')
   for (const key of Object.keys(values))
     if (!template.includes(`{{${key}}}`)) throw new DesignError(`player.html has no {{${key}}}`)

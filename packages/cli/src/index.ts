@@ -90,6 +90,26 @@ export async function eventSignatures(
  */
 export type DiagramFormat = 'mermaid' | 'dot' | 'svg' | 'interface' | 'xstate' | 'scxml'
 
+/** The machine class to draw: the export that the options name, else the first. */
+function pickMachine(
+  file: string,
+  machines: Map<string, MachineClass>,
+  exportName: string | undefined,
+): [MachineClass, string] {
+  const name = exportName ?? [...machines.keys()][0]
+  const Class = name ? machines.get(name) : undefined
+  if (!Class || !name)
+    throw new Error(
+      `${file} has no Machine export${exportName ? ` "${exportName}"` : 's'} (found: ${[...machines.keys()].join(', ') || 'none'})`,
+    )
+  return [Class, name]
+}
+
+async function interfaceText(Class: MachineClass, name: string, file: string): Promise<string> {
+  const signatures = extname(file) === '.ts' ? (await eventSignatures(file))[Class.name] : undefined
+  return interfaceToMermaid(describeInterface(Class, name), signatures)
+}
+
 /** One machine of a module as text: a diagram, or xstate/SCXML. */
 export async function render(
   file: string,
@@ -97,12 +117,7 @@ export async function render(
   options: LoadOptions & { exportName?: string } = {},
 ) {
   const machines = await loadMachines(file, options)
-  const name = options.exportName ?? [...machines.keys()][0]
-  const Class = name ? machines.get(name) : undefined
-  if (!Class)
-    throw new Error(
-      `${file} has no Machine export${options.exportName ? ` "${options.exportName}"` : 's'} (found: ${[...machines.keys()].join(', ') || 'none'})`,
-    )
+  const [Class, name] = pickMachine(file, machines, options.exportName)
   switch (format) {
     case 'mermaid':
       return toMermaid(toGraph(Class, name))
@@ -114,11 +129,12 @@ export async function render(
       return `${JSON.stringify(toXState(Class, name), null, 2)}\n`
     case 'scxml':
       return toScxml(Class, name)
-    case 'interface': {
-      const signatures =
-        extname(file) === '.ts' ? (await eventSignatures(file))[Class.name] : undefined
-      return interfaceToMermaid(describeInterface(Class, name), signatures)
-    }
+    case 'interface':
+      return interfaceText(Class, name, file)
+    default:
+      throw new Error(
+        `"${String(format)}" is not a format: use mermaid, dot, svg, interface, xstate or scxml`,
+      )
   }
 }
 
@@ -180,73 +196,97 @@ Options:
   --legacy              Compile decorators with legacy semantics, as Ember apps do
 `
 
-/** The CLI, testable: returns the exit code and writes to `out`. */
-export async function run(argv: string[], out: { write(s: string): void }): Promise<number> {
-  let parsed
-  try {
-    parsed = parseArgs({
-      args: argv,
-      allowPositionals: true,
-      options: {
-        format: { type: 'string' },
-        export: { type: 'string' },
-        name: { type: 'string' },
-        legacy: { type: 'boolean' },
-        title: { type: 'string' },
-        class: { type: 'string' },
-        owner: { type: 'string' },
-        date: { type: 'string' },
-        out: { type: 'string' },
-        artifact: { type: 'string' },
-        run: { type: 'string' },
-        subject: { type: 'string' },
-        help: { type: 'boolean', short: 'h' },
-      },
-    })
-  } catch (error) {
-    out.write(`${(error as Error).message}\n\n${USAGE}`)
+const parse = (argv: string[]) =>
+  parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      format: { type: 'string' },
+      export: { type: 'string' },
+      name: { type: 'string' },
+      legacy: { type: 'boolean' },
+      title: { type: 'string' },
+      class: { type: 'string' },
+      owner: { type: 'string' },
+      date: { type: 'string' },
+      out: { type: 'string' },
+      artifact: { type: 'string' },
+      run: { type: 'string' },
+      subject: { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
+    },
+  })
+type Parsed = ReturnType<typeof parse>
+type Out = { write(s: string): void }
+
+/** `switchyard design <sub> <dir>`. */
+async function runDesign({ values, positionals }: Parsed, out: Out): Promise<number> {
+  const [, sub, dir] = positionals
+  if (!sub || !dir) {
+    out.write(USAGE)
     return 1
   }
-  const { values, positionals } = parsed
-  if (positionals[0] === 'design' && !values.help) {
-    const [, sub, dir] = positionals
-    if (!sub || !dir) {
-      out.write(USAGE)
-      return 1
-    }
-    try {
-      out.write(await design(sub, dir, values))
-      return 0
-    } catch (error) {
-      if (!(error instanceof DesignError)) throw error
-      out.write(`${error.message}\n`)
-      return 1
-    }
-  }
-  const [command, file] = positionals
-  if (values.help || !command || !file || !['diagram', 'export', 'import'].includes(command)) {
-    out.write(USAGE)
-    return values.help ? 0 : 1
-  }
   try {
-    if (command === 'import') out.write(importSource(file, values.name))
-    else {
-      const format = (values.format ??
-        (command === 'diagram' ? 'mermaid' : 'xstate')) as DiagramFormat
-      const allowed =
-        command === 'diagram' ? ['mermaid', 'dot', 'svg', 'interface'] : ['xstate', 'scxml']
-      if (!allowed.includes(format))
-        throw new Error(`--format must be one of ${allowed.join(', ')}`)
-      out.write(
-        await render(file, format, {
-          legacy: values.legacy ?? false,
-          ...(values.export ? { exportName: values.export } : {}),
-        }),
-      )
-    }
+    out.write(await design(sub, dir, values))
+    return 0
+  } catch (error) {
+    if (!(error instanceof DesignError)) throw error
+    out.write(`${error.message}\n`)
+    return 1
+  }
+}
+
+/** The text of `diagram` or `export` for one file. */
+async function convert(command: string, file: string, values: Parsed['values']): Promise<string> {
+  const format = (values.format ?? (command === 'diagram' ? 'mermaid' : 'xstate')) as DiagramFormat
+  const allowed =
+    command === 'diagram' ? ['mermaid', 'dot', 'svg', 'interface'] : ['xstate', 'scxml']
+  if (!allowed.includes(format)) throw new Error(`--format must be one of ${allowed.join(', ')}`)
+  return render(file, format, {
+    legacy: values.legacy ?? false,
+    ...(values.export ? { exportName: values.export } : {}),
+  })
+}
+
+const isCommand = (command: string | undefined): command is string =>
+  ['diagram', 'export', 'import'].includes(command ?? '')
+
+/** Runs `diagram`, `export` or `import` and writes the text, or the message of an error. */
+async function runConvert(
+  positionals: string[],
+  values: Parsed['values'],
+  out: Out,
+): Promise<number> {
+  const [command, file] = positionals as [string, string]
+  try {
+    out.write(
+      command === 'import' ? importSource(file, values.name) : await convert(command, file, values),
+    )
     return 0
   } catch (error) {
     out.write(`switchyard: ${(error as Error).message}\n`)
     return 1
   }
+}
+
+/** The CLI, testable: returns the exit code and writes to `out`. */
+export async function run(argv: string[], out: { write(s: string): void }): Promise<number> {
+  let parsed: Parsed
+  try {
+    parsed = parse(argv)
+  } catch (error) {
+    out.write(`${(error as Error).message}\n\n${USAGE}`)
+    return 1
+  }
+  const { values, positionals } = parsed
+  if (values.help) {
+    out.write(USAGE)
+    return 0
+  }
+  if (positionals[0] === 'design') return runDesign(parsed, out)
+  if (!positionals[1] || !isCommand(positionals[0])) {
+    out.write(USAGE)
+    return 1
+  }
+  return runConvert(positionals, values, out)
 }

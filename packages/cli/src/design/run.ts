@@ -84,8 +84,8 @@ const reached = (trace: MachineTrace[], state: string) =>
     t.states.some(leaves => leaves.some(l => l === state || l.startsWith(`${state}.`))),
   )
 
-/** Reads the report at `file` for the design of `analysis`. */
-export function readRun(file: string, analysis: Analysis): RunSummary {
+/** The report at `file`, parsed. Throws when it is not a Playwright JSON report. */
+function parseReport(file: string): unknown {
   let report: unknown
   try {
     report = JSON.parse(readFileSync(file, 'utf8'))
@@ -94,6 +94,23 @@ export function readRun(file: string, analysis: Analysis): RunSummary {
   }
   if (!isObject(report) || !('suites' in report))
     throw new DesignError(`${file} is not a Playwright JSON report: use the json reporter.`)
+  return report
+}
+
+/** Reads the body of one attachment as JSON, into `matches` or `traces`. */
+function collect(
+  a: Attachment,
+  body: string,
+  found: { matches: Match[]; traces: MachineTrace[] },
+): void {
+  const { matches, traces } = found
+  if (a.name.startsWith('design-match: ')) matches.push(JSON.parse(body) as Match)
+  else if (a.name === 'switchyard-trace') traces.push(...[JSON.parse(body) as MachineTrace].flat())
+}
+
+/** Reads the report at `file` for the design of `analysis`. */
+export function readRun(file: string, analysis: Analysis): RunSummary {
+  const report = parseReport(file)
   const base = dirname(resolve(file))
   const matches: Match[] = []
   const traces: MachineTrace[] = []
@@ -101,9 +118,7 @@ export function readRun(file: string, analysis: Analysis): RunSummary {
     const body = readBody(a, base)
     if (body === undefined) continue
     try {
-      if (a.name.startsWith('design-match: ')) matches.push(JSON.parse(body) as Match)
-      else if (a.name === 'switchyard-trace')
-        traces.push(...[JSON.parse(body) as MachineTrace].flat())
+      collect(a, body, { matches, traces })
     } catch {
       throw new DesignError(`${file}: the attachment "${a.name}" is not JSON.`)
     }
@@ -111,6 +126,18 @@ export function readRun(file: string, analysis: Analysis): RunSummary {
   const cov = coverage(analysis.machineClass)
   for (const t of traces) cov.add(t)
   return { screens: screenResults(analysis, matches, traces), coverage: cov.report() }
+}
+
+/** The result of the comparisons of one screen: the first failure, else a pass. */
+function compared(base: ScreenResult, mine: Match[]): ScreenResult {
+  const failed = mine.find(m => !m.pass)
+  const ratio = Math.max(...mine.map(m => m.ratio))
+  const note =
+    failed?.message
+      ?.split('\n')
+      .map(l => l.trim())
+      .find(l => l.startsWith('region')) ?? failed?.message
+  return { ...base, result: failed ? 'fail' : 'pass', ratio, ...(note ? { note } : {}) }
 }
 
 /** The result of each leaf state. With no run, each one is `not-run`. */
@@ -126,16 +153,7 @@ export function screenResults(
       : { state, ...(screen ? { why: screen.why } : {}), result: 'not-run' }
     if (!matches) return base
     const mine = base.ref ? matches.filter(m => names(m.ref, base.ref!)) : []
-    if (mine.length) {
-      const failed = mine.find(m => !m.pass)
-      const ratio = Math.max(...mine.map(m => m.ratio))
-      const note =
-        failed?.message
-          ?.split('\n')
-          .map(l => l.trim())
-          .find(l => l.startsWith('region')) ?? failed?.message
-      return { ...base, result: failed ? 'fail' : 'pass', ratio, ...(note ? { note } : {}) }
-    }
+    if (mine.length) return compared(base, mine)
     return { ...base, result: reached(traces, state) ? 'reached' : 'missing' }
   })
 }

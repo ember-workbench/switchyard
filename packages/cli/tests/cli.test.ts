@@ -49,6 +49,16 @@ describe('loadMachines', () => {
     }
   })
 
+  it('the plugin refuses a format that it does not know', async () => {
+    const ctx = { addWatchFile: () => {} }
+    const load = switchyard().load as (this: typeof ctx, id: string) => Promise<string | null>
+    for (const format of ['png', 'constructor'])
+      await expect(load.call(ctx, `${fixture('fetch.ts')}?switchyard=${format}`)).rejects.toThrow(
+        `"${format}" is not a format: use mermaid, dot, svg, interface, xstate or scxml`,
+      )
+    expect(await load.call(ctx, `${fixture('fetch.ts')}?raw`)).toBeNull()
+  })
+
   it('compiles Ember-style legacy decorators with legacy: true', async () => {
     const machines = await loadMachines(fixture('signal.legacy.ts'), { legacy: true })
     expect(machines.get('Signal')!.toConfig().states!['red']!.on).toHaveProperty('go')
@@ -93,6 +103,14 @@ describe('switchyard', () => {
     const fromScxml = (await cli('import', fixture('door.scxml'), '--name', 'Door')).out
     expect(fromScxml).toContain("guard: 'unlocked'")
     expect(fromScxml).toContain('export class Door extends Machine<DoorState>')
+  })
+
+  it('shows the usage: 0 for --help, 1 for a command with no file', async () => {
+    const usage = expect.stringMatching(/^Usage: switchyard/) as string
+    expect(await cli('--help')).toEqual({ code: 0, out: usage })
+    expect(await cli('design', 'check', '--help')).toEqual({ code: 0, out: usage })
+    expect(await cli('diagram')).toEqual({ code: 1, out: usage })
+    expect(await cli('design', 'check')).toEqual({ code: 1, out: usage })
   })
 
   it('names the machine to use when a module has several, and explains errors', async () => {
