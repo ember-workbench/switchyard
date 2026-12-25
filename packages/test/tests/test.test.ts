@@ -1,4 +1,4 @@
-import { after, history, Machine, State, transition } from '@switchyard-ts/core'
+import { after, always, history, Machine, region, State, transition } from '@switchyard-ts/core'
 import { describe, expect, it, vi } from 'vitest'
 import {
   coverage,
@@ -94,6 +94,15 @@ describe('simplePaths', () => {
     expect(paths.some(p => p.steps.some(s => s.event === 'retry'))).toBe(false)
   })
 
+  it('stops at the limit', () => {
+    const create = () => new Fetch()
+    const events = ['fetch', 'stall', 'reject', 'timeout', { type: 'resolve', args: ['x'] }]
+    const all = simplePaths(create, { events })
+    expect(all.length).toBeGreaterThan(4)
+    for (const limit of [0, 1, 2, 4])
+      expect(simplePaths(create, { events, limit })).toEqual(all.slice(0, limit))
+  })
+
   it('a key can tell apart states that share a configuration', () => {
     const paths = shortestPaths(() => new Fetch(), {
       events: ['fetch', 'reject', 'retry'],
@@ -136,6 +145,32 @@ describe('coverage', () => {
   })
 })
 
+describe('coverage of an event pattern', () => {
+  it('counts the transition of each event that the pattern matches', () => {
+    class Any extends Machine<FetchState> {
+      @transition({ event: 'media.*', from: FetchState.Idle, to: FetchState.Done, guard: 'ok' })
+      media() {}
+      @transition({ event: '*', from: FetchState.Done, to: FetchState.Idle })
+      other() {}
+      get ok() {
+        return ok
+      }
+    }
+    let ok = false
+    const cov = coverage(Any)
+    const m = new Any()
+    cov.track(m)
+    m.send('media.ended')
+    expect(cov.report().guards.missing).toEqual(['idle -> done: media.* [ok] / media (allowed)'])
+    ok = true
+    m.send('media')
+    expect(cov.report().transitions.missing).toEqual(['done -> idle: * / other'])
+    m.send('anything')
+    expect(cov.report().transitions).toEqual({ covered: 2, total: 2, missing: [] })
+    expect(cov.report().guards).toEqual({ covered: 2, total: 2, missing: [] })
+  })
+})
+
 describe('coverage of guards', () => {
   it('counts the branch that a guard allows and the branch that it blocks', () => {
     const cov = coverage(Fetch)
@@ -154,6 +189,93 @@ describe('coverage of guards', () => {
     const report = cov.report()
     expect(report.guards).toEqual({ covered: 2, total: 2, missing: [] })
     expect(String(report)).toMatch(/guards 2\/2/)
+  })
+
+  it('counts a guard of a transition that each state handles', () => {
+    class Reset extends Machine<FetchState> {
+      ready = true
+      @transition({ from: FetchState.Idle, to: FetchState.Failed }) fail() {}
+      @transition({ to: FetchState.Idle, guard: 'ready' }) reset() {}
+    }
+    Object.defineProperty(Reset.prototype, 'ready', { value: true, writable: true })
+    const cov = coverage(Reset)
+    const m = new Reset()
+    cov.track(m)
+    m.fail()
+    m.reset()
+    expect(cov.report().guards.missing).toEqual(['(root) -> idle: reset [ready] (blocked)'])
+    m.ready = false
+    m.reset()
+    expect(cov.report().guards).toEqual({ covered: 2, total: 2, missing: [] })
+  })
+
+  it('does not count the guard of a transition when an earlier transition took the event', () => {
+    class Any extends Machine<FetchState> {
+      @transition({ from: FetchState.Idle, to: FetchState.Failed }) go() {}
+      @transition({ from: FetchState.Failed, to: FetchState.Idle }) reset() {}
+      @transition({ event: 'reset', to: FetchState.Done, guard: 'ok' }) finish() {}
+      @transition({ event: '*', from: FetchState.Idle, to: FetchState.Done, guard: 'ok' })
+      other() {}
+      get ok() {
+        return calls++ > 9
+      }
+    }
+    let calls = 0
+    const cov = coverage(Any)
+    const m = new Any()
+    cov.track(m)
+    m.go()
+    m.reset()
+    expect(calls).toBe(0)
+    expect(cov.report().guards.covered).toBe(0)
+    m.send('reset')
+    expect(calls).toBe(2)
+    expect(cov.report().guards.missing).toEqual([
+      '(root) -> done: reset [ok] / finish (allowed)',
+      'idle -> done: * [ok] / other (allowed)',
+    ])
+  })
+
+  it('counts a blocked guard of the root when only one region took the event', () => {
+    class Two extends Machine<Record<string, FetchState>> {
+      @region(FetchState) accessor left!: FetchState
+      @region(FetchState) accessor right!: FetchState
+      @transition({ from: FetchState.Idle, to: FetchState.Failed, in: 'left' }) go() {}
+      @transition({ event: '*', guard: 'ok' }) other() {}
+      get ok() {
+        return calls++ > 9
+      }
+    }
+    let calls = 0
+    const cov = coverage(Two)
+    const m = new Two()
+    cov.track(m)
+    m.go()
+    expect(calls).toBe(1)
+    expect(cov.report().guards.covered).toBe(1)
+  })
+
+  it('counts the guard of an eventless transition: blocked when the machine rests in its state', () => {
+    class Check extends Machine<FetchState> {
+      @transition({ from: FetchState.Idle, to: FetchState.Failed }) fail() {}
+      @always({ from: FetchState.Failed, to: FetchState.Done, guard: 'lost' }) give() {}
+      get lost() {
+        return lost
+      }
+    }
+    let lost = true
+    const cov = coverage(Check)
+    const first = new Check()
+    cov.track(first)
+    first.fail()
+    expect(first.state).toBe(FetchState.Done)
+    const label = 'failed -> done: always [lost] / give'
+    expect(cov.report().guards.missing).toEqual([`${label} (blocked)`])
+    lost = false
+    const second = new Check()
+    cov.track(second)
+    second.fail()
+    expect(cov.report().guards).toEqual({ covered: 2, total: 2, missing: [] })
   })
 
   it('reports an allowed branch that no run took', () => {
@@ -185,6 +307,21 @@ describe('traces', () => {
     expect(fromTrace.report().states).toEqual(tracked.report().states)
     expect(fromTrace.report().transitions).toEqual(tracked.report().transitions)
     expect(fromTrace.report().guards).toEqual(tracked.report().guards)
+  })
+
+  it('reads a trace of an older version, with a transition that the machine does not have now', () => {
+    const cov = coverage(Fetch)
+    cov.add({
+      machine: 'Fetch',
+      states: [['idle'], ['gone']],
+      events: [{ event: 'go', from: ['idle'], taken: [{ source: 'idle', target: 'gone' }] }],
+    })
+    const report = cov.report()
+    expect(report.states.covered).toBe(1)
+    expect(report.transitions.covered).toBe(0)
+    expect(String(report).split('\n').at(-1)).toBe(
+      '  guard branch not run: failed -> loading.$history: retry [hasRetriesLeft] (blocked)',
+    )
   })
 
   it('ignores a trace of another machine', () => {
