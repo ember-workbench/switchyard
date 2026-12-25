@@ -31,7 +31,20 @@ describe('safeSvg', () => {
       '<a ><g/></a>',
     ],
     ['a script link with a tab', '<a href="java&Tab;script:x()"><g/></a>', '<a ><g/></a>'],
+    [
+      'a script with an end tag that has attributes',
+      '<svg><script>x()</script x="1"><g/></svg>',
+      '<svg><g/></svg>',
+    ],
+    ['a script with no end tag', '<svg><g/><script>x()</svg>', '<svg><g/>x()</svg>'],
   ])('removes %s', (_name, svg, clean) => {
     expect(safeSvg(svg)).toBe(clean)
+  })
+
+  it('takes linear time on a long run of spaces', () => {
+    const svg = `<svg>${' '.repeat(50_000)}x</svg>`
+    const start = performance.now()
+    expect(safeSvg(svg)).toBe(svg)
+    expect(performance.now() - start).toBeLessThan(200)
   })
 })

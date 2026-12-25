@@ -116,10 +116,11 @@ const cleanOnce = (svg: string) =>
   svg
     .replace(/<\?xml[^>]*\?>/gi, '')
     .replace(/<!doctype[^>]*>/gi, '')
-    .replace(/<script[\s\S]*?<\/script\s*>/gi, '')
-    .replace(/<script[^>]*\/>/gi, '')
+    // An HTML parser ends a script at `</script` with any attributes.
+    .replace(/<script\b[\s\S]*?<\/script\b[^>]*>/gi, '')
     .replace(/<foreignObject[\s\S]*?<\/foreignObject\s*>/gi, '')
-    .replace(/(["'])?[\s/]*(?<=[\s/"'])on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '$1')
+    // `(?<![\s/])` starts a run of spaces at its first character only, so the time stays linear.
+    .replace(/(["'])?(?<![\s/])[\s/]*(?<=[\s/"'])on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '$1')
     .replace(/(?:xlink:)?href\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, (all, value: string) =>
       isScriptLink(value) ? '' : all,
     )
@@ -131,6 +132,9 @@ export function safeSvg(svg: string): string {
   do {
     before = svg
     svg = cleanOnce(svg)
+    // A parser also runs a script with no end tag. Remove such a tag only after the complete
+    // scripts, so that a script that a removal makes is removed with its text.
+    if (svg === before) svg = svg.replace(/<\/?script\b[^>]*>/gi, '')
   } while (svg !== before)
   return svg.trim()
 }
