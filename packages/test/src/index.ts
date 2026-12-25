@@ -255,9 +255,12 @@ const handles = (pattern: string, event: string) =>
   pattern === '*' ||
   (pattern.endsWith('.*') && `${event}.`.startsWith(pattern.slice(0, -1)))
 
-/** True when `state` is on. The root, with the path `''`, is always on. */
-const active = (leaves: string[], state: string) =>
-  !state || leaves.some(l => l === state || l.startsWith(`${state}.`))
+/** True when `path` is `state` or is in it. The root has the path `''`. */
+const inside = (path: string, state: string) =>
+  !state || path === state || path.startsWith(`${state}.`)
+
+/** True when `state` is on. The root is always on. */
+const active = (leaves: string[], state: string) => !state || leaves.some(l => inside(l, state))
 
 type Edge = { source: string; target: string }
 type TracedEvent = MachineTrace['events'][number]
@@ -320,11 +323,30 @@ function reachStates(target: Target, reached: Reached, leaves: string[]) {
       reached.guards.add(`${label(g)} (blocked)`)
 }
 
+/** True when a transition that the machine tries before `g` took the event for `leaf`. */
+function preempted(target: Target, g: GraphTransition, e: TracedEvent, leaf: string): boolean {
+  const { transitions, eventTaken } = target
+  return e.taken.some(t => {
+    const event = eventTaken(t, e.event)
+    if (event === undefined || event === 'always' || !inside(leaf, t.source)) return false
+    if (t.source !== g.source) return inside(t.source, g.source)
+    const key = edgeKey(t, event)
+    return transitions.findIndex(x => edgeKey(edgeOf(x), x.event) === key) < transitions.indexOf(g)
+  })
+}
+
+/** True when an event that `g` handles ran its guard. */
+function ranGuard(target: Target, g: GraphTransition, e: TracedEvent): boolean {
+  // The guard of a state that names the event counts for each event in that state.
+  if (g.source && g.event === e.event) return active(e.from, g.source)
+  return e.from.some(leaf => inside(leaf, g.source) && !preempted(target, g, e, leaf))
+}
+
 /** The branch of guard `g` that an event ran, or undefined when it ran none. */
 function branchOf(target: Target, g: GraphTransition, e: TracedEvent): string | undefined {
   const key = edgeKey(edgeOf(g), g.event)
   if (e.taken.some(t => edgeKey(t, target.eventTaken(t, e.event) ?? '') === key)) return 'allowed'
-  return handles(g.event, e.event) && active(e.from, g.source) ? 'blocked' : undefined
+  return handles(g.event, e.event) && ranGuard(target, g, e) ? 'blocked' : undefined
 }
 
 function reachEvent(target: Target, reached: Reached, e: TracedEvent) {

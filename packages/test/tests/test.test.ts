@@ -1,4 +1,4 @@
-import { after, always, history, Machine, State, transition } from '@switchyard-ts/core'
+import { after, always, history, Machine, region, State, transition } from '@switchyard-ts/core'
 import { describe, expect, it, vi } from 'vitest'
 import {
   coverage,
@@ -207,6 +207,52 @@ describe('coverage of guards', () => {
     m.ready = false
     m.reset()
     expect(cov.report().guards).toEqual({ covered: 2, total: 2, missing: [] })
+  })
+
+  it('does not count the guard of a transition when an earlier transition took the event', () => {
+    class Any extends Machine<FetchState> {
+      @transition({ from: FetchState.Idle, to: FetchState.Failed }) go() {}
+      @transition({ from: FetchState.Failed, to: FetchState.Idle }) reset() {}
+      @transition({ event: 'reset', to: FetchState.Done, guard: 'ok' }) finish() {}
+      @transition({ event: '*', from: FetchState.Idle, to: FetchState.Done, guard: 'ok' })
+      other() {}
+      get ok() {
+        return calls++ > 9
+      }
+    }
+    let calls = 0
+    const cov = coverage(Any)
+    const m = new Any()
+    cov.track(m)
+    m.go()
+    m.reset()
+    expect(calls).toBe(0)
+    expect(cov.report().guards.covered).toBe(0)
+    m.send('reset')
+    expect(calls).toBe(2)
+    expect(cov.report().guards.missing).toEqual([
+      '(root) -> done: reset [ok] / finish (allowed)',
+      'idle -> done: * [ok] / other (allowed)',
+    ])
+  })
+
+  it('counts a blocked guard of the root when only one region took the event', () => {
+    class Two extends Machine<Record<string, FetchState>> {
+      @region(FetchState) accessor left!: FetchState
+      @region(FetchState) accessor right!: FetchState
+      @transition({ from: FetchState.Idle, to: FetchState.Failed, in: 'left' }) go() {}
+      @transition({ event: '*', guard: 'ok' }) other() {}
+      get ok() {
+        return calls++ > 9
+      }
+    }
+    let calls = 0
+    const cov = coverage(Two)
+    const m = new Two()
+    cov.track(m)
+    m.go()
+    expect(calls).toBe(1)
+    expect(cov.report().guards.covered).toBe(1)
   })
 
   it('counts the guard of an eventless transition: blocked when the machine rests in its state', () => {
