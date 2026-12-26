@@ -2,7 +2,13 @@
 // 6.3 (<cancel>), 6.4 (<invoke>: started after the macrostep, cancelled on exit); IRP 236,
 // 422, 423, 252; plus xstate v5's promise/callback/observable actors and inspection events.
 import { describe, expect, it, vi } from 'vitest'
-import { createInterpreter, manualClock, type Interpreter } from '../../src/index.js'
+import {
+  createInterpreter,
+  manualClock,
+  type Interpreter,
+  type InvokeConfig,
+  type Observer,
+} from '../../src/index.js'
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 
@@ -55,7 +61,83 @@ describe('after', () => {
   })
 })
 
+describe('what an actor returns', () => {
+  const invoking = (src: InvokeConfig['src'], extra: Partial<InvokeConfig> = {}) =>
+    createInterpreter({
+      states: {
+        a: { on: { go: { target: 'b' } }, invoke: [{ id: 'act', src, ...extra }] },
+        b: {},
+        failed: {},
+      },
+    })
+
+  it('calls a cleanup function with no receiver and no argument', () => {
+    const calls: unknown[] = []
+    const m = invoking(
+      () =>
+        function (this: unknown, ...args: unknown[]) {
+          calls.push(this, args.length)
+        },
+    ).start()
+    m.send({ type: 'go' })
+    expect(calls).toEqual([undefined, 0])
+  })
+
+  it('unsubscribes from a Subscribable on exit, and takes onError for its error', () => {
+    let observer: Observer
+    const unsubscribe = vi.fn()
+    const source = { subscribe: (o: Observer) => ((observer = o), { unsubscribe }) }
+    const left = invoking(() => source).start()
+    left.send({ type: 'go' })
+    expect(unsubscribe).toHaveBeenCalledOnce()
+    const m = invoking(() => source, { onError: { target: 'failed' } }).start()
+    observer!.error(new Error('gone'))
+    expect(m.configuration).toEqual(['failed'])
+  })
+
+  it('takes onDone for a child machine that is done before it starts here, with its output', () => {
+    const child = createInterpreter({ states: { x: { type: 'final' } } }).start()
+    const seen: unknown[] = []
+    const m = invoking(() => child, {
+      output: () => 7,
+      onDone: { target: 'b', actions: [e => void seen.push(e['output'])] },
+    }).start()
+    expect(m.configuration).toEqual(['b'])
+    expect(seen).toEqual([7])
+  })
+
+  it('ignores sendBack after the state exits', () => {
+    let sendBack: (event: { type: string }) => void
+    const m = invoking(input => {
+      sendBack = input.sendBack
+    }).start()
+    m.send({ type: 'go' })
+    const events: string[] = []
+    m.inspect(e => void (e.type === '@xstate.event' && events.push(e.event.type)))
+    sendBack!({ type: 'late' })
+    expect(events).toEqual([])
+  })
+})
+
 describe('invoke', () => {
+  it('stops an actor when a different state starts one with its id', () => {
+    const signals: AbortSignal[] = []
+    const cleanup = vi.fn()
+    const src = ({ signal }: { signal: AbortSignal }) => (signals.push(signal), cleanup)
+    const m = createInterpreter({
+      type: 'parallel',
+      states: {
+        left: { states: { a: { invoke: [{ id: 'load', src }] } } },
+        right: { states: { b: { invoke: [{ id: 'load', src }] } } },
+      },
+    }).start()
+    expect(signals.map(s => s.aborted)).toEqual([true, false])
+    expect(cleanup).toHaveBeenCalledTimes(1)
+    m.stop()
+    expect(signals.map(s => s.aborted)).toEqual([true, true])
+    expect(cleanup).toHaveBeenCalledTimes(2)
+  })
+
   it('a promise actor that resolves takes onDone, with its output on the event', async () => {
     const seen: unknown[] = []
     const m = createInterpreter({

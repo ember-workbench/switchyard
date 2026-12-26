@@ -67,6 +67,20 @@ describe('snapshot and restore', () => {
     )
   })
 
+  it('a snapshot that it rejects changes nothing, the recorded history included', () => {
+    const m = createInterpreter(config()).start().send({ type: 'go' }).send({ type: 'leave' })
+    const before = m.snapshot()
+    expect(() =>
+      m.restore({
+        configuration: ['idle', 'editing.text'],
+        history: { 'editing.h': ['editing.text'] },
+      }),
+    ).toThrow(/both "idle" and "editing.text"/)
+    expect(m.snapshot()).toEqual(before)
+    m.send({ type: 'back' })
+    expect(m.configuration).toEqual(['editing', 'editing.styles', 'editing.styles.italic'])
+  })
+
   it('restarts the timers and invokes of the restored states', () => {
     const clock = manualClock()
     const src = vi.fn(() => () => {})

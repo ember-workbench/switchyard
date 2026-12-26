@@ -237,6 +237,177 @@ function assertOneChildActive(
   }
 }
 
+/** How the interpreter reaches an actor. What `src` returns decides both. */
+interface ActorLink {
+  stop(): void
+  send(event: EventObject): void
+}
+
+interface ActorReport {
+  /** A value of a Subscribable. */
+  next(value: unknown): void
+  done(output: unknown): void
+  fail(error: unknown): void
+  /** The output of a child machine. */
+  output(): unknown
+}
+
+function connectChild(child: Interpreter, link: ActorLink, report: ActorReport) {
+  link.send = e => void child.send(e)
+  link.stop = () => void child.stop()
+  const off = child.subscribe(c => {
+    if (c.status !== 'done') return
+    off()
+    report.done(report.output())
+  })
+  child.start()
+  if (child.status === 'done') report.done(report.output())
+}
+
+/** Follows what `src` returned: a child machine, a promise, a Subscribable or a cleanup function. */
+function connect(result: unknown, link: ActorLink, report: ActorReport) {
+  if (isInterpreter(result)) return connectChild(result, link, report)
+  if (isThenable(result)) return void result.then(report.done, report.fail)
+  if (isSubscribable(result)) {
+    const sub = result.subscribe({
+      next: report.next,
+      error: report.fail,
+      complete: () => report.done(undefined),
+    })
+    link.stop = () => sub.unsubscribe()
+  } else if (isFunction(result)) {
+    // Called with no receiver, as a cleanup function expects.
+    link.stop = () => void result()
+  }
+}
+
+/** What the sets of states depend on while a machine runs. */
+interface Tree {
+  root: Node
+  configuration: ReadonlySet<Node>
+  historyValue: ReadonlyMap<Node, Node[]>
+  run(actions: Action[]): void
+}
+
+/** The sets of Appendix D: which transitions stay, and which states they exit and enter. */
+function stateSets({ root, configuration, historyValue, run }: Tree) {
+  function removeConflictingTransitions(enabled: Transition[]): Transition[] {
+    let filtered: Transition[] = []
+    for (const t1 of enabled) {
+      let preempted = false
+      const toRemove = new Set<Transition>()
+      const exit1 = computeExitSet([t1])
+      for (const t2 of filtered) {
+        if (![...computeExitSet([t2])].some(s => exit1.has(s))) continue
+        if (isDescendant(t1.source, t2.source)) toRemove.add(t2)
+        else {
+          preempted = true
+          break
+        }
+      }
+      if (!preempted) filtered = [...filtered.filter(t => !toRemove.has(t)), t1]
+    }
+    return filtered
+  }
+
+  function computeExitSet(transitions: Transition[]): Set<Node> {
+    const toExit = new Set<Node>()
+    for (const t of transitions) {
+      if (!t.targets.length) continue
+      const domain = getTransitionDomain(t)
+      for (const s of configuration) if (isDescendant(s, domain)) toExit.add(s)
+    }
+    return toExit
+  }
+
+  /** The states of a snapshot. The entry of a history state reads `historyValue`. */
+  function statesToRestore(leaves: Node[]) {
+    const toEnter = new Set<Node>()
+    for (const n of leaves) {
+      addDescendantStatesToEnter(n, toEnter)
+      addAncestorStatesToEnter(n, root, toEnter)
+    }
+    if (root.type === 'parallel') addMissingRegions(root, toEnter)
+    return toEnter
+  }
+
+  function statesToEnter(enabled: Transition[]) {
+    const toEnter = new Set<Node>()
+    for (const t of enabled) {
+      for (const s of t.targets) addDescendantStatesToEnter(s, toEnter)
+      const domain = getTransitionDomain(t)
+      for (const s of getEffectiveTargetStates(t)) addAncestorStatesToEnter(s, domain, toEnter)
+      // SCXML's domain is never parallel; a parallel root re-enters any region left out.
+      if (domain === root && root.type === 'parallel') addMissingRegions(root, toEnter)
+    }
+    return toEnter
+  }
+
+  function addDescendantStatesToEnter(state: Node, toEnter: Set<Node>) {
+    if (state.type === 'history') {
+      const recorded = historyValue.get(state)
+      const targets = recorded ?? state.fallback!.targets
+      if (!recorded) run(state.fallback!.actions)
+      for (const s of targets) addDescendantStatesToEnter(s, toEnter)
+      for (const s of targets) addAncestorStatesToEnter(s, state.parent!, toEnter)
+      return
+    }
+    toEnter.add(state)
+    if (state.type === 'compound') {
+      addDescendantStatesToEnter(state.initial!, toEnter)
+      addAncestorStatesToEnter(state.initial!, state, toEnter)
+    } else if (state.type === 'parallel') addMissingRegions(state, toEnter)
+  }
+
+  function addMissingRegions(state: Node, toEnter: Set<Node>) {
+    for (const child of state.children.filter(isState)) {
+      if (![...toEnter].some(s => isDescendant(s, child)))
+        addDescendantStatesToEnter(child, toEnter)
+    }
+  }
+
+  function addAncestorStatesToEnter(state: Node, ancestor: Node, toEnter: Set<Node>) {
+    for (const anc of properAncestors(state, ancestor)) {
+      if (anc === root) continue
+      toEnter.add(anc)
+      if (anc.type === 'parallel') addMissingRegions(anc, toEnter)
+    }
+  }
+
+  function getTransitionDomain(t: Transition): Node {
+    const targets = getEffectiveTargetStates(t)
+    if (t.source === root) return root
+    if (!t.reenter && t.source.type === 'compound' && targets.every(s => isDescendant(s, t.source)))
+      return t.source
+    return findLCCA([t.source, ...targets])
+  }
+
+  function getEffectiveTargetStates(t: Transition): Node[] {
+    const targets = new Set<Node>()
+    for (const s of t.targets) {
+      if (s.type !== 'history') targets.add(s)
+      else
+        for (const h of historyValue.get(s) ?? getEffectiveTargetStates(s.fallback!)) targets.add(h)
+    }
+    return [...targets]
+  }
+
+  function isInFinalState(s: Node): boolean {
+    if (s.type === 'compound')
+      return s.children.some(c => c.type === 'final' && configuration.has(c))
+    if (s.type === 'parallel') return s.children.filter(isState).every(isInFinalState)
+    return false
+  }
+
+  return {
+    removeConflictingTransitions,
+    computeExitSet,
+    statesToRestore,
+    statesToEnter,
+    isInFinalState,
+  }
+}
+
 export function createInterpreter(
   config: MachineConfig,
   options: InterpreterOptions = {},
@@ -262,6 +433,7 @@ export function createInterpreter(
   // TypeScript's narrowing of `status` cannot see.
   const stopped = () => status === 'stopped'
 
+  const sets = stateSets({ root, configuration, historyValue, run })
   const api = makeApi()
 
   function makeApi(): ActionApi {
@@ -326,18 +498,24 @@ export function createInterpreter(
     }
   }
 
+  function setHistory(history: Iterable<readonly [Node, Node[]]>) {
+    historyValue.clear()
+    for (const [h, ns] of history) historyValue.set(h, [...ns])
+  }
+
   function restoreSnapshot(snap: Snapshot) {
     const leaves = snap.configuration.map(nodeAt)
     const history = snapshotHistory(nodes, snap)
-    const toEnter = new Set<Node>()
-    historyValue.clear()
-    for (const [h, ns] of history) historyValue.set(h, [...ns])
-    for (const n of leaves) {
-      addDescendantStatesToEnter(n, toEnter)
-      addAncestorStatesToEnter(n, root, toEnter)
+    const recorded = [...historyValue]
+    setHistory(history)
+    let toEnter: Set<Node>
+    try {
+      toEnter = sets.statesToRestore(leaves)
+      assertOneChildActive(root, toEnter, activeOwner(snap, leaves))
+    } catch (error) {
+      setHistory(recorded)
+      throw error
     }
-    if (root.type === 'parallel') addMissingRegions(root, toEnter)
-    assertOneChildActive(root, toEnter, activeOwner(snap, leaves))
     halt()
     configuration.clear()
     status = snap.status === 'done' ? 'done' : 'active'
@@ -354,63 +532,67 @@ export function createInterpreter(
     drain()
   }
 
-  const interpreter: Interpreter = {
-    get status() {
-      return status
-    },
-    get configuration() {
-      return [...configuration].sort(byDocumentOrder).map(n => n.id)
-    },
-    matches(path) {
-      return [...configuration].some(n => n.id === path)
-    },
-    can(e, to) {
-      return (
-        status === 'active' &&
-        selectTransitions(e, true).some(
-          t => !to || t.targets.some(n => n.id === to || n.id.startsWith(`${to}.`)),
+  const interpreter = makeInterpreter()
+
+  function makeInterpreter(): Interpreter {
+    return {
+      get status() {
+        return status
+      },
+      get configuration() {
+        return [...configuration].sort(byDocumentOrder).map(n => n.id)
+      },
+      matches(path) {
+        return [...configuration].some(n => n.id === path)
+      },
+      can(e, to) {
+        return (
+          status === 'active' &&
+          selectTransitions(e, true).some(
+            t => !to || t.targets.some(n => n.id === to || n.id.startsWith(`${to}.`)),
+          )
         )
-      )
-    },
-    start() {
-      if (status === 'idle') startMachine()
-      return this
-    },
-    send(e) {
-      if (status === 'stopped' || status === 'done') return this
-      externalQueue.push(e)
-      if (status === 'active' && !processing) {
-        processStep(drain)
-      }
-      return this
-    },
-    // Stopping mid-step (from an action or a listener) ends the step where it stands; the
-    // remaining states exit once control is back at the step boundary, as SCXML's exitInterpreter.
-    stop() {
-      const wasActive = status === 'active'
-      status = 'stopped'
-      if (wasActive && !processing) exitAll()
-      else halt()
-      return this
-    },
-    snapshot: readSnapshot,
-    restore(snap) {
-      restoreSnapshot(snap)
-      return this
-    },
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => void listeners.delete(listener)
-    },
-    sendTo(id, e) {
-      const actor = actors.get(id)
-      actor?.send(e)
-      return Boolean(actor)
-    },
-    inspect(listener) {
-      inspectors.add(listener)
-      return () => void inspectors.delete(listener)
-    },
+      },
+      start() {
+        if (status === 'idle') startMachine()
+        return this
+      },
+      send(e) {
+        if (status === 'stopped' || status === 'done') return this
+        externalQueue.push(e)
+        if (status === 'active' && !processing) {
+          processStep(drain)
+        }
+        return this
+      },
+      // Stopping mid-step (from an action or a listener) ends the step where it stands; the
+      // remaining states exit once control is back at the step boundary, as SCXML's exitInterpreter.
+      stop() {
+        const wasActive = status === 'active'
+        status = 'stopped'
+        if (wasActive && !processing) exitAll()
+        else halt()
+        return this
+      },
+      snapshot: readSnapshot,
+      restore(snap) {
+        restoreSnapshot(snap)
+        return this
+      },
+      subscribe(listener) {
+        listeners.add(listener)
+        return () => void listeners.delete(listener)
+      },
+      sendTo(id, e) {
+        const actor = actors.get(id)
+        actor?.send(e)
+        return Boolean(actor)
+      },
+      inspect(listener) {
+        inspectors.add(listener)
+        return () => void inspectors.delete(listener)
+      },
+    }
   }
 
   function exitAll() {
@@ -458,60 +640,43 @@ export function createInterpreter(
   function startActor(node: Node, id: string, config: InvokeConfig) {
     const controller = new AbortController()
     const receivers: ((e: EventObject) => void)[] = []
-    let stop = () => {}
-    let send = (e: EventObject) => receivers.forEach(r => r(e))
+    const link: ActorLink = { stop: () => {}, send: e => receivers.forEach(r => r(e)) }
+    const actor: Actor = {
+      node,
+      stop: () => {
+        controller.abort()
+        link.stop()
+      },
+      send: e => link.send(e),
+    }
     const live = () => !controller.signal.aborted && actors.get(id) === actor
+    const sendBack = (e: EventObject) => void (live() && interpreter.send(e))
     const finish = (e: EventObject) => {
       if (!live()) return
       actors.delete(id)
       interpreter.send(e)
     }
-    const done = (output: unknown) => finish({ type: `xstate.done.actor.${id}`, output })
     const fail = (error: unknown) => finish({ type: `xstate.error.actor.${id}`, error })
-    const actor: Actor = {
-      node,
-      stop: () => {
-        controller.abort()
-        stop()
-      },
-      send: e => send(e),
-    }
+    // An id names one actor. The one that had it gets no more events, so it stops.
+    actors.get(id)?.stop()
     actors.set(id, actor)
     let result: unknown
     try {
       result = config.src({
         signal: controller.signal,
-        sendBack: e => void (live() && interpreter.send(e)),
+        sendBack,
         receive: r => void receivers.push(r),
         event,
       })
     } catch (error) {
       return fail(error)
     }
-    if (isInterpreter(result)) {
-      const child = result
-      send = e => void child.send(e)
-      stop = () => void child.stop()
-      const off = child.subscribe(c => {
-        if (c.status !== 'done') return
-        off()
-        done(config.output?.())
-      })
-      child.start()
-      if (child.status === 'done') done(config.output?.())
-    } else if (isThenable(result)) {
-      result.then(done, fail)
-    } else if (isSubscribable(result)) {
-      const sub = result.subscribe({
-        next: snapshot =>
-          void (live() && interpreter.send({ type: `xstate.snapshot.${id}`, snapshot })),
-        error: fail,
-        complete: () => done(undefined),
-      })
-      stop = () => sub.unsubscribe()
-    } else if (isFunction(result)) {
-      stop = result as () => void
-    }
+    connect(result, link, {
+      next: snapshot => sendBack({ type: `xstate.snapshot.${id}`, snapshot }),
+      done: output => finish({ type: `xstate.done.actor.${id}`, output }),
+      fail,
+      output: () => config.output?.(),
+    })
   }
 
   function delayOf(key: string): number {
@@ -599,26 +764,7 @@ export function createInterpreter(
         }
       }
     }
-    return removeConflictingTransitions([...enabled])
-  }
-
-  function removeConflictingTransitions(enabled: Transition[]): Transition[] {
-    let filtered: Transition[] = []
-    for (const t1 of enabled) {
-      let preempted = false
-      const toRemove = new Set<Transition>()
-      const exit1 = computeExitSet([t1])
-      for (const t2 of filtered) {
-        if (![...computeExitSet([t2])].some(s => exit1.has(s))) continue
-        if (isDescendant(t1.source, t2.source)) toRemove.add(t2)
-        else {
-          preempted = true
-          break
-        }
-      }
-      if (!preempted) filtered = [...filtered.filter(t => !toRemove.has(t)), t1]
-    }
-    return filtered
+    return sets.removeConflictingTransitions([...enabled])
   }
 
   function microstep(enabled: Transition[]) {
@@ -635,7 +781,7 @@ export function createInterpreter(
   }
 
   function exitStates(enabled: Transition[]) {
-    const toExit = [...computeExitSet(enabled)].sort(byExitOrder)
+    const toExit = [...sets.computeExitSet(enabled)].sort(byExitOrder)
     for (const s of toExit) {
       for (const h of s.children.filter(c => c.type === 'history')) {
         historyValue.set(
@@ -654,30 +800,8 @@ export function createInterpreter(
     }
   }
 
-  function computeExitSet(transitions: Transition[]): Set<Node> {
-    const toExit = new Set<Node>()
-    for (const t of transitions) {
-      if (!t.targets.length) continue
-      const domain = getTransitionDomain(t)
-      for (const s of configuration) if (isDescendant(s, domain)) toExit.add(s)
-    }
-    return toExit
-  }
-
-  function statesToEnter(enabled: Transition[]) {
-    const toEnter = new Set<Node>()
-    for (const t of enabled) {
-      for (const s of t.targets) addDescendantStatesToEnter(s, toEnter)
-      const domain = getTransitionDomain(t)
-      for (const s of getEffectiveTargetStates(t)) addAncestorStatesToEnter(s, domain, toEnter)
-      // SCXML's domain is never parallel; a parallel root re-enters any region left out.
-      if (domain === root && root.type === 'parallel') addMissingRegions(root, toEnter)
-    }
-    return toEnter
-  }
-
   function enterStates(enabled: Transition[]) {
-    for (const s of [...statesToEnter(enabled)].sort(byDocumentOrder)) {
+    for (const s of [...sets.statesToEnter(enabled)].sort(byDocumentOrder)) {
       if (stopped()) return
       configuration.add(s)
       activate(s)
@@ -696,7 +820,7 @@ export function createInterpreter(
     // Appendix D checks only the grandparent; a parallel nested in a parallel needs the chain.
     for (
       let anc = parent.parent;
-      anc?.type === 'parallel' && isInFinalState(anc);
+      anc?.type === 'parallel' && sets.isInFinalState(anc);
       anc = anc.parent
     ) {
       if (anc === root) {
@@ -705,62 +829,6 @@ export function createInterpreter(
       }
       internalQueue.push({ type: `done.state.${anc.id}` })
     }
-  }
-
-  function addDescendantStatesToEnter(state: Node, toEnter: Set<Node>) {
-    if (state.type === 'history') {
-      const recorded = historyValue.get(state)
-      const targets = recorded ?? state.fallback!.targets
-      if (!recorded) run(state.fallback!.actions)
-      for (const s of targets) addDescendantStatesToEnter(s, toEnter)
-      for (const s of targets) addAncestorStatesToEnter(s, state.parent!, toEnter)
-      return
-    }
-    toEnter.add(state)
-    if (state.type === 'compound') {
-      addDescendantStatesToEnter(state.initial!, toEnter)
-      addAncestorStatesToEnter(state.initial!, state, toEnter)
-    } else if (state.type === 'parallel') addMissingRegions(state, toEnter)
-  }
-
-  function addMissingRegions(state: Node, toEnter: Set<Node>) {
-    for (const child of state.children.filter(isState)) {
-      if (![...toEnter].some(s => isDescendant(s, child)))
-        addDescendantStatesToEnter(child, toEnter)
-    }
-  }
-
-  function addAncestorStatesToEnter(state: Node, ancestor: Node, toEnter: Set<Node>) {
-    for (const anc of properAncestors(state, ancestor)) {
-      if (anc === root) continue
-      toEnter.add(anc)
-      if (anc.type === 'parallel') addMissingRegions(anc, toEnter)
-    }
-  }
-
-  function getTransitionDomain(t: Transition): Node {
-    const targets = getEffectiveTargetStates(t)
-    if (t.source === root) return root
-    if (!t.reenter && t.source.type === 'compound' && targets.every(s => isDescendant(s, t.source)))
-      return t.source
-    return findLCCA([t.source, ...targets])
-  }
-
-  function getEffectiveTargetStates(t: Transition): Node[] {
-    const targets = new Set<Node>()
-    for (const s of t.targets) {
-      if (s.type !== 'history') targets.add(s)
-      else
-        for (const h of historyValue.get(s) ?? getEffectiveTargetStates(s.fallback!)) targets.add(h)
-    }
-    return [...targets]
-  }
-
-  function isInFinalState(s: Node): boolean {
-    if (s.type === 'compound')
-      return s.children.some(c => c.type === 'final' && configuration.has(c))
-    if (s.type === 'parallel') return s.children.filter(isState).every(isInFinalState)
-    return false
   }
 
   return interpreter
@@ -772,8 +840,9 @@ interface BuildState {
   order: number
 }
 
-const nodeTypeOf = (cfg: StateConfig, hasStates: boolean, parent: Node | undefined) =>
-  cfg.type ?? (hasStates ? 'compound' : parent ? 'atomic' : 'compound')
+/** The root is compound also with no states: building it then reports the missing initial state. */
+const nodeTypeOf = (cfg: StateConfig, parent: Node | undefined): NodeType =>
+  cfg.type ?? (!parent || Object.keys(cfg.states ?? {}).length ? 'compound' : 'atomic')
 
 const invokesOf = (cfg: StateConfig, id: string) =>
   (cfg.invoke ?? []).map((config, i) => ({
@@ -794,29 +863,39 @@ function assertKey(key: string | undefined) {
   if (key?.includes('.')) throw new Error(`State key "${key}" cannot contain "."`)
 }
 
+const pathOf = (key: string | undefined, parent: Node | undefined) =>
+  parent?.id ? `${parent.id}.${key}` : (key ?? '')
+
+/** The node of a state, before its children, its transitions and its place in the order. */
+function bareNode(cfg: StateConfig, key: string | undefined, parent: Node | undefined): Node {
+  assertKey(key)
+  const id = pathOf(key, parent)
+  const type = nodeTypeOf(cfg, parent)
+  return {
+    id,
+    type,
+    parent,
+    children: [],
+    order: 0,
+    entry: cfg.entry ?? [],
+    exit: cfg.exit ?? [],
+    transitions: [],
+    delays: Object.keys(cfg.after ?? {}),
+    invokes: invokesOf(cfg, id),
+    ...(type === 'history' ? { history: cfg.history ?? 'shallow' } : {}),
+  }
+}
+
 function buildNode(
   b: BuildState,
   cfg: StateConfig,
   key: string | undefined,
   parent: Node | undefined,
 ): Node {
-  assertKey(key)
-  const id = parent?.id ? `${parent.id}.${key}` : (key ?? '')
+  const n = bareNode(cfg, key, parent)
   const keys = Object.keys(cfg.states ?? {})
-  const n: Node = {
-    id,
-    type: nodeTypeOf(cfg, keys.length > 0, parent),
-    parent,
-    children: [],
-    order: b.order++,
-    entry: cfg.entry ?? [],
-    exit: cfg.exit ?? [],
-    transitions: [],
-    delays: Object.keys(cfg.after ?? {}),
-    invokes: invokesOf(cfg, id),
-  }
-  if (n.type === 'history') n.history = cfg.history ?? 'shallow'
-  b.byId.set(id, n)
+  n.order = b.order++
+  b.byId.set(n.id, n)
   n.children = keys.map(k => buildNode(b, cfg.states![k]!, k, n))
   if (n.type === 'compound') setInitial(n, cfg, keys)
   b.pending.push([n, cfg])
@@ -859,7 +938,7 @@ function addTransitions(byId: Map<string, Node>, n: Node, cfg: StateConfig) {
   })
   const listed: Described[] = [
     ...described(Object.entries(cfg.on ?? {}), key => key),
-    ...(cfg.always ?? []).map(t => [undefined, t] as const),
+    ...Array.from(cfg.always ?? [], t => [undefined, t] as const),
     ...described(Object.entries(cfg.after ?? {}), ms => afterEvent(ms, n)),
     ...n.invokes.flatMap(invokeTransitions),
   ]
