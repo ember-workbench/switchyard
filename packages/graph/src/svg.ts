@@ -2,7 +2,7 @@
 // state is a `<g data-state="path">` and every transition a `<g data-source data-target>`, which
 // is what the live viewer highlights.
 import ELK, { type ElkExtendedEdge, type ElkNode } from 'elkjs/lib/elk.bundled.js'
-import { states, type Graph, type GraphState, type GraphTransition } from './graph.js'
+import { historyLabel, states, type Graph, type GraphState, type GraphTransition } from './graph.js'
 
 const CHAR = 7
 const LABEL_CHAR = 6
@@ -92,7 +92,7 @@ type Box = readonly [x: number, y: number, w: number, h: number]
 function historySvg(s: GraphState, g: string, [x, y, w, h]: Box): string {
   return (
     `${g}<circle cx="${x + w / 2}" cy="${y + h / 2}" r="${w / 2}"/>` +
-    `<text x="${x + w / 2}" y="${y + h / 2 + 4}" text-anchor="middle">${s.history === 'deep' ? 'H*' : 'H'}</text></g>`
+    `<text x="${x + w / 2}" y="${y + h / 2 + 4}" text-anchor="middle">${historyLabel(s)}</text></g>`
   )
 }
 
@@ -102,17 +102,21 @@ function stateTitle(s: GraphState, [x, y, w, h]: Box): string {
   return `<text x="${x + w / 2}" y="${y + h / 2 + 4}" text-anchor="middle">${esc(s.key)}</text>`
 }
 
+/** The inner border of a final state. */
+function finalSvg(s: GraphState, [x, y, w, h]: Box): string {
+  if (s.type !== 'final') return ''
+  return `<rect x="${x + 3}" y="${y + 3}" width="${w - 6}" height="${h - 6}" rx="6" class="sy-inner"/>`
+}
+
+const boxOf = (b: ElkNode): Box => [b.x ?? 0, b.y ?? 0, b.width ?? 0, b.height ?? 0]
+
 function stateSvg(s: GraphState, b: ElkNode, regions: Set<string>): string {
-  const box: Box = [b.x ?? 0, b.y ?? 0, b.width ?? 0, b.height ?? 0]
+  const box = boxOf(b)
   const [x, y, w, h] = box
   const g = `<g class="sy-state sy-${s.type}" data-state="${esc(s.id)}">`
   if (s.type === 'history') return historySvg(s, g, box)
-  const final =
-    s.type === 'final'
-      ? `<rect x="${x + 3}" y="${y + 3}" width="${w - 6}" height="${h - 6}" rx="6" class="sy-inner"/>`
-      : ''
   const dash = s.type === 'parallel' || regions.has(s.id) ? ' stroke-dasharray="6 4"' : ''
-  return `${g}<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8"${dash}/>${final}${stateTitle(s, box)}</g>`
+  return `${g}<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8"${dash}/>${finalSvg(s, box)}${stateTitle(s, box)}</g>`
 }
 
 function anySvg(b: ElkNode): string {

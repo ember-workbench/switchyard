@@ -1,3 +1,4 @@
+import type { TransitionConfig } from '@switchyard-ts/core'
 import { describe, expect, it } from 'vitest'
 import {
   describeInterface,
@@ -49,6 +50,24 @@ describe('toGraph', () => {
     expect(g.transitions).toEqual([
       { source: 'a', target: 'b', event: 'go', actions: [], label: 'go' },
     ])
+  })
+})
+
+it('reads `always` as any iterable, as the interpreter does', () => {
+  const always = new Set([{ target: 'b' }]) as unknown as TransitionConfig[]
+  expect(toGraph({ states: { a: { always }, b: {} } }).transitions).toMatchObject([
+    { source: 'a', target: 'b', event: 'always' },
+  ])
+})
+
+describe('actions with no name', () => {
+  it('are not in the states, the interface or the labels', () => {
+    const config = {
+      states: { a: { entry: [() => {}], exit: [() => {}], on: { go: { actions: [() => {}] } } } },
+    }
+    expect(states(toGraph(config))[1]).toMatchObject({ entry: [], exit: [] })
+    expect(toGraph(config).transitions[0]).toMatchObject({ actions: [], label: 'go' })
+    expect(describeInterface(config).actions).toEqual([])
   })
 })
 
@@ -236,5 +255,118 @@ describe('named delays', () => {
   it('label as the delay name, not as milliseconds', () => {
     const g = toGraph({ states: { a: { after: { greenFor: { target: 'b' } } }, b: {} } })
     expect(g.transitions[0]!.label).toBe('after greenFor')
+  })
+})
+
+describe('ids in the text formats', () => {
+  it('keep two states apart when their paths differ only in a sign', () => {
+    const g = toGraph({
+      states: {
+        a: { states: { b: {} } },
+        a_b: { on: { go: { target: 'a.b' } } },
+        状态: {},
+        开始: {},
+      },
+    })
+    expect(toMermaid(g)).toContain('state "b" as a_b\n')
+    expect(toMermaid(g)).toContain('state "a_b" as a_b_2\n')
+    expect(toMermaid(g)).toContain('  a_b_2 --> a_b : go')
+    expect(toMermaid(g)).toContain('state "状态" as __\n')
+    expect(toMermaid(g)).toContain('state "开始" as ___2\n')
+    expect(toDot(g)).toContain('  a_b_2 -> a_b [label="go"];')
+  })
+
+  it('keep a region named root apart from the parallel root', () => {
+    const g = toGraph({ type: 'parallel', states: { root: { states: { on: {} } } } }, 'Panel')
+    expect(toMermaid(g)).toContain('state "Panel" as root {')
+    expect(toMermaid(g)).toContain('state "root" as root_2 {')
+  })
+
+  it('quote a DOT keyword and an id that starts with a digit', () => {
+    const g = toGraph({
+      states: { node: { on: { go: { target: '2nd' } } }, '2nd': { states: { in: {} } } },
+    })
+    const dot = toDot(g)
+    expect(dot).toContain('  __start -> "node";')
+    expect(dot).toContain('  "node" [label="node"];')
+    expect(dot).toContain('  "2nd" [shape=point, style=invis];')
+    expect(dot).toContain('  "2nd__start" -> "2nd_in";')
+    expect(dot).toContain('  "node" -> "2nd" [label="go", lhead=cluster_2nd];')
+  })
+
+  it('keep two actors apart in the topology', () => {
+    const child = (id: string) => ({ id, machine: 'FileUpload', configuration: [], children: [] })
+    const text = topologyToMermaid({ ...child('(root)'), children: [child('a.b'), child('a-b')] })
+    expect(text).toContain('  actor --> actor_a_b\n')
+    expect(text).toContain('  actor --> actor_a_b_2\n')
+  })
+})
+
+describe('a config with each kind of state', () => {
+  const src = () => undefined
+  const isReady = () => true
+  const config = {
+    invoke: [{ src }],
+    states: {
+      wait: {
+        on: { go: [{ target: 'done', guard: isReady }, { target: 'work' }] },
+        invoke: [{ src, onDone: { target: 'done' }, onError: { target: 'work' } }],
+      },
+      work: {
+        type: 'parallel' as const,
+        states: {
+          left: {
+            states: { on: {}, last: { type: 'history' as const, history: 'deep' as const } },
+          },
+          right: { states: { off: {}, recent: { type: 'history' as const } } },
+        },
+      },
+      done: { type: 'final' as const },
+    },
+  }
+  const g = toGraph(config, 'Each')
+
+  it('keeps each candidate of an event, and names an invoke by its state', () => {
+    expect(g.root.invoke).toEqual(['(root):invocation[0]'])
+    expect(g.transitions.map(t => `${t.source} -> ${t.target}: ${t.label}`)).toEqual([
+      'wait -> done: go [isReady]',
+      'wait -> work: go',
+      'wait -> done: done: wait:invocation[0]',
+      'wait -> work: error: wait:invocation[0]',
+    ])
+  })
+
+  it('gives a history state its depth, and only a compound state an initial state', () => {
+    const by = new Map(states(g).map(s => [s.id, s]))
+    expect(by.get('work.left.last')).toMatchObject({ history: 'deep' })
+    expect(by.get('work.right.recent')).toMatchObject({ history: 'shallow' })
+    expect(
+      states(g)
+        .filter(s => 'initial' in s)
+        .map(s => `${s.id}>${s.initial}`),
+    ).toEqual(['>wait', 'work.left>work.left.on', 'work.right>work.right.off'])
+    const onlyHistory = { states: { a: { states: { h: { type: 'history' as const } } } } }
+    expect(states(toGraph(onlyHistory))[1]).not.toHaveProperty('initial')
+    expect(toGraph({ initial: 'gone' }).root).not.toHaveProperty('initial')
+  })
+
+  it('draws them in DOT', () => {
+    const dot = toDot(g)
+    expect(dot).toContain('label="work"; style=dashed;')
+    expect(dot).toContain('label="left"; style=rounded;')
+    expect(dot).not.toContain('work__start')
+    expect(dot).toContain('work_left_last [shape=circle, label="H*"];')
+    expect(dot).toContain('work_right_recent [shape=circle, label="H"];')
+  })
+
+  it('draws them in SVG, each in its own place', async () => {
+    const svg = await toSvg(g)
+    expect(svg.match(/class="sy-inner"/g)).toHaveLength(1)
+    expect(svg.match(/stroke-dasharray/g)).toHaveLength(3)
+    expect(svg).toContain('>H*</text>')
+    const places = [
+      ...svg.matchAll(/data-state="[^"]+"><(?:rect|circle) c?x="([\d.]+)" c?y="([\d.]+)"/g),
+    ]
+    expect(new Set(places.map(([, x, y]) => `${x} ${y}`)).size).toBe(states(g).length - 1)
   })
 })

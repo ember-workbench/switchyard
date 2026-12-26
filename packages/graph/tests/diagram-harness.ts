@@ -23,5 +23,7 @@ export class DiagramHarness extends ComponentHarness {
   /** The paths of the active states, in document order. */
   active = () => flagged(this.states, 'sy-active', 'data-state')
   /** The event of the transition that flashes now, or none. */
-  taken = () => flagged(this.edges, 'sy-taken', 'data-event').then(events => events[0])
+  taken = () => this.allTaken().then(events => events[0])
+  /** The event of each transition that flashes now. */
+  allTaken = () => flagged(this.edges, 'sy-taken', 'data-event')
 }
