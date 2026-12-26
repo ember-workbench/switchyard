@@ -1,9 +1,11 @@
 {
   "slug": "switchyard",
   "name": "switchyard",
+  "header": true,
   "links": [
     ["Guide", "guide/"],
     ["Stories", "stories/"],
+    ["API", "api/"],
     ["GitHub", "https://github.com/ember-workbench/switchyard"],
     ["llms.txt", "llms.txt"],
     ["Contributing", "https://github.com/ember-workbench/switchyard/blob/main/CONTRIBUTING.md"]
@@ -14,7 +16,8 @@
       "type": "gts",
       "file": "docs-app/app/components/workbench-footer.gts",
       "base": "https://ember-workbench.dev/switchyard/",
-      "css": "docs-app/app/styles/workbench-footer.css"
+      "css": "docs-app/app/styles/workbench-footer.css",
+      "header": "docs-app/app/components/workbench-header.gts"
     }
   ]
 }

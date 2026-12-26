@@ -35,459 +35,398 @@
       content="switchyard: statecharts for Ember, written as classes."
     />
     <meta name="twitter:card" content="summary_large_image" />
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css"
-    />
-    <!-- Code blocks are dark in both schemes, like an editor, so one theme. -->
-    <link
-      rel="stylesheet"
-      href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css"
-    />
+    <meta name="theme-color" content="#1b1c1e" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- The font loads after the first paint; the system font shows until then. -->
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400..500&family=Mona+Sans:wght@400..700&display=swap"
+      media="print"
+      onload="this.media = 'all'"
     />
+    <link rel="stylesheet" href="workbench-landing.css" />
     <link rel="stylesheet" href="site.css" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="alternate" type="text/plain" href="llms.txt" title="llms.txt" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-    <style>
-      .chart {
-        margin: 0;
-        overflow-x: auto;
-        border-radius: 0.75rem;
-        /* The chart follows the colour scheme itself; the panel follows the page. */
-        background: var(--pico-card-background-color);
-        border: 1px solid var(--pico-muted-border-color);
-        padding: 1rem;
-      }
-      .chart img {
-        min-width: 44rem;
-      }
-      .chart figcaption {
-        color: var(--pico-muted-color);
-        font-size: 0.85rem;
-        margin-top: 0.5rem;
-      }
-      .design-frame {
-        display: block;
-        width: 100%;
-        height: 660px;
-        border: 1px solid var(--pico-muted-border-color);
-        border-radius: 0.75rem;
-        background: var(--pico-card-background-color);
-      }
-      .cards {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-        gap: var(--space-gap);
-      }
-      /* Two code blocks side by side, each with an optional label. Stacked below 1100px. */
-      .pair {
-        display: grid;
-        gap: var(--space-gap);
-        margin-bottom: var(--pico-typography-spacing-vertical);
-      }
-      @media (min-width: 1100px) {
-        .pair {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-      }
-      .pair pre {
-        margin-bottom: 0;
-      }
-      .label-above {
-        margin-bottom: 0.5rem;
-        font-size: 0.85rem;
-        font-weight: 600;
-        color: var(--pico-muted-color);
-      }
-      .install + .install {
-        margin-top: 0.5rem;
-      }
-    </style>
     <link rel="stylesheet" href="workbench-footer.css" />
+    <script src="site.js" defer></script>
   </head>
   <body>
-    <nav class="site-nav">
-      <div class="container">
-        <ul>
-          <li class="brand">
-            <a href="https://joegaudet.com/" class="brand-link"
-              ><img src="logo.svg" alt="" width="28" height="28" /><strong>switchyard</strong></a
-            >
-          </li>
-        </ul>
-        <ul>
-          <li class="wide-only"><a href="#why">Why</a></li>
-          <li><a href="guide/">Guide</a></li>
-          <li><a href="api/">API</a></li>
-          <li class="wide-only"><a href="stories/">Stories</a></li>
-          <li><a href="#ember">Ember</a></li>
-          <li class="wide-only"><a href="#diagrams">Diagrams</a></li>
-          <li class="wide-only"><a href="#design">Design</a></li>
-          <li class="wide-only"><a href="#testing">Testing</a></li>
-          <li><a href="https://github.com/ember-workbench/switchyard">GitHub</a></li>
-        </ul>
-      </div>
-    </nav>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <!-- workbench-header: written by scripts/workbench-footer/footer.mjs; do not edit -->
+    <!-- prettier-ignore -->
+    <header class="wb-header">
+<div class="wb-bar">
+<a class="wb-home" href="https://ember-workbench.dev/"><img src="https://ember-workbench.dev/images/logo.svg" alt="" width="26" height="26"><span>Ember Workbench</span></a>
+<a class="wb-tool" href="./"><img src="https://ember-workbench.dev/images/logos/switchyard.svg" alt="" width="26" height="26">switchyard</a>
+<nav class="wb-nav" aria-label="Site">
+<ul>
+<li><a href="https://ember-workbench.dev/#tools">Tools</a></li>
+<li><a href="guide/">Guide</a></li>
+<li><a href="stories/">Stories</a></li>
+<li><a href="https://github.com/ember-workbench/switchyard">GitHub</a></li>
+</ul>
+</nav>
+<a class="wb-search" data-workbench-search="header" href="https://ember-workbench.dev/?q=" aria-label="Search this site and the Workbench"><svg viewBox="0 0 22 22" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="9.5" cy="9.5" r="6.5"/><path d="M14.5 14.5 20 20"/></svg><span class="wb-search-label">Search</span><span class="wb-search-key" aria-hidden="true"></span></a>
+<details class="wb-menu">
+<summary>Menu</summary>
+<nav aria-label="Site menu">
+<ul>
+<li><a href="https://ember-workbench.dev/#tools">Tools</a></li>
+<li><a href="guide/">Guide</a></li>
+<li><a href="stories/">Stories</a></li>
+<li><a href="https://github.com/ember-workbench/switchyard">GitHub</a></li>
+</ul>
+</nav>
+</details>
+</div>
+</header>
+    <!-- /workbench-header -->
 
-    <header class="hero-band">
-      <div class="wood" aria-hidden="true"></div>
-      <script>
-        // A new wood grain on each load: a random seed and grain size.
-        ;(() => {
-          const wood = document.currentScript.previousElementSibling
-          const s = Math.floor(Math.random() * 10000)
-          const f = `${(0.0004 + Math.random() * 0.0004).toFixed(5)} ${(0.007 + Math.random() * 0.005).toFixed(4)}`
-          const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='900' viewBox='0 0 1600 900' preserveAspectRatio='none'><filter id='g' x='0' y='0' width='100%' height='100%'><feTurbulence type='fractalNoise' baseFrequency='${f}' numOctaves='2' seed='${s}'/><feColorMatrix type='matrix' values='0 0 0 0 1  0 0 0 0 0.83  0 0 0 0 0.64  1 0 0 0 0'/><feComponentTransfer><feFuncA type='table' tableValues='0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0'/></feComponentTransfer></filter><rect width='1600' height='900' filter='url(#g)'/></svg>`
-          wood.style.backgroundImage = `url("data:image/svg+xml;utf8,${encodeURIComponent(svg)}")`
-        })()
-      </script>
-      <div class="container hero">
-        <div class="hero-copy">
-          <p class="eyebrow">Statecharts for Ember</p>
-          <h1>Statecharts for Ember, <span class="gradient-text">written as classes</span>.</h1>
-          <p class="hero-sub">
+    <div class="wb-page" style="--a: #4f6fe8; --at: #9eb0f2">
+      <header class="px top" id="top">
+        <h1>Statecharts for Ember, written as classes</h1>
+        <div>
+          <p class="s2">
             States are <a href="https://ember-workbench.dev/real-enums/">real-enums</a> values,
             events are decorated methods, and context is <code>@tracked</code> fields. It has the
             semantics of xstate: hierarchy, parallel regions, history, guards, timers and actors.
-            The diagram comes from the code.
           </p>
-          <div class="hero-actions">
-            <a href="guide/" role="button">Get started</a>
-            <a href="https://github.com/ember-workbench/switchyard" role="button" class="ghost"
-              >GitHub</a
-            >
+          <div class="actions">
+            <a class="b1" href="guide/">Get started</a
+            ><a class="b2" href="https://github.com/ember-workbench/switchyard">GitHub</a>
           </div>
-          <div class="install">
-            <span class="prompt" aria-hidden="true">$</span>
-            <code>npm i @switchyard-ts/core @switchyard-ts/ember @real-enums/core</code>
-          </div>
-          <div class="install">
-            <span class="prompt" aria-hidden="true">$</span>
-            <code>npx @switchyard-ts/cli add announcer</code>
-          </div>
-          <p class="install-note">
-            Install the packages, or copy the source of a part in and own it. The
-            <a href="guide/#/copy">guide</a> lists the parts.
-          </p>
         </div>
+      </header>
+      <div
+        class="stage"
+        role="img"
+        aria-label="An example app that uses Switchyard. Each tag names a part."
+      >
+        <div class="in14">
+          <div class="fg" style="height: 580px">
+            <pre
+              class="a f0 lr"
+              style="
+                left: 0;
+                top: 0;
+                bottom: 0;
+                width: 460px;
+                padding: 26px 26px;
+                font-size: 12px;
+                line-height: 1.7;
+              "
+            ><i class="k">class</i> Fetch <i class="k">extends</i> Machine<i class="f">&lt;FetchState</i>&gt; {
+  <i class="f">@tracked</i> user?: string
+  <i class="f">@tracked</i> retries = <i class="n">0</i>
 
-        <svg
-          class="hero-art yard"
-          viewBox="0 0 760 410"
-          role="img"
-          aria-labelledby="hero-art-title"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <title id="hero-art-title">
-            A Fetch class whose methods are its events, and the statechart drawn from it: idle,
-            loading, then a switch to done or failed, with retry running from failed back to
-            loading.
-          </title>
-          <defs>
-            <radialGradient id="hero-glow">
-              <stop offset="0" stop-color="#4f46e5" stop-opacity="0.35" />
-              <stop offset="1" stop-color="#4f46e5" stop-opacity="0" />
-            </radialGradient>
-            <linearGradient id="card-stroke" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stop-color="#818cf8" />
-              <stop offset="1" stop-color="#4f46e5" stop-opacity="0.4" />
-            </linearGradient>
-            <filter id="card-blur" x="-50%" y="-50%" width="200%" height="200%">
-              <feGaussianBlur stdDeviation="18" />
-            </filter>
-            <filter id="train-glow" x="-200%" y="-200%" width="500%" height="500%">
-              <feGaussianBlur stdDeviation="4" />
-            </filter>
-            <path id="track-fetch" d="M570 80 L570 190" />
-            <path id="track-fail" d="M570 190 L570 250 L670 330" />
-            <path id="track-retry" d="M670 330 L740 275 L740 190 L570 190" />
-            <path id="track-resolve" d="M570 190 L570 250 L470 330" />
-            <!-- The train's whole run: fetch, fail, retry, resolve. -->
-            <path
-              id="route"
-              d="M570 80 L570 190 L570 250 L670 330 L740 275 L740 190 L570 190 L570 250 L470 330"
-            />
-          </defs>
+  <i class="f">@transition</i>({ <i class="k">from</i>: <i class="n">FetchState</i>.Idle,
+                to: <i class="n">FetchState</i>.Loading })
+  fetch() {}
 
-          <ellipse cx="380" cy="205" rx="370" ry="200" fill="url(#hero-glow)" />
+  <i class="f">@transition</i>({ <i class="k">from</i>: <i class="n">FetchState</i>.Failed,
+                to: history(<i class="n">FetchState</i>.Loading),
+                guard: (m: Fetch) =&gt; m.hasRetriesLeft })
+  retry() { this.retries++ }
 
-          <g class="groups">
-            <text x="16" y="26">Your class</text>
-            <text x="418" y="26">Its statechart</text>
-            <text x="16" y="344">Events are methods</text>
-          </g>
+  <i class="f">@invoke</i>(<i class="n">FetchState</i>.Loading, {
+    onDone: <i class="n">FetchState</i>.Done,
+    onError: <i class="n">FetchState</i>.Failed })
+  <i class="k">async</i> load(signal: AbortSignal) {
+    this.user = <i class="k">await</i> api.<i class="k">get</i>(signal)
+  }
 
-          <!-- The code. Each method's lines light up while its transition runs. -->
-          <g class="card">
-            <rect class="card-glow" x="36" y="60" width="310" height="236" rx="16" />
-            <rect class="card-body" x="16" y="40" width="350" height="276" rx="14" />
-            <g class="lit">
-              <rect x="24" y="80" width="334" height="50" rx="6">
-                <animate
-                  attributeName="opacity"
-                  dur="12s"
-                  repeatCount="indefinite"
-                  keyTimes="0;0.09;0.11;0.19;0.21;1"
-                  values="0;0;1;1;0;0"
+  <i class="f">@after</i>(<i class="n">3000</i>, { <i class="k">from</i>: <i class="n">Attempt</i>.First,
+                 to: <i class="n">Attempt</i>.Retrying })
+  slow() {}
+}</pre>
+            <div class="a dots" style="left: 460px; right: 0; top: 0; bottom: 0">
+              <svg
+                viewBox="0 0 580 580"
+                width="580"
+                height="580"
+                role="img"
+                aria-label="Statechart of Fetch: idle, loading with two attempts, done and failed"
+                style="display: block"
+              >
+                <circle cx="60" cy="58" r="7" fill="var(--ft)" />
+                <path d="M67 58H102" fill="none" stroke="var(--fm)" stroke-width="1.6" />
+                <path
+                  d="M-9 -4.5 0 0 -9 4.5Z"
+                  transform="translate(103 58) rotate(0)"
+                  fill="var(--fm)"
                 />
-              </rect>
-              <rect x="24" y="130" width="334" height="50" rx="6">
-                <animate
-                  attributeName="opacity"
-                  dur="12s"
-                  repeatCount="indefinite"
-                  keyTimes="0;0.31;0.33;0.41;0.43;1"
-                  values="0;0;1;1;0;0"
+                <rect
+                  x="104"
+                  y="34"
+                  width="120"
+                  height="48"
+                  rx="12"
+                  fill="var(--f1)"
+                  stroke="var(--fl2)"
+                  stroke-width="1.5"
                 />
-              </rect>
-              <rect x="24" y="180" width="334" height="50" rx="6">
-                <animate
-                  attributeName="opacity"
-                  dur="12s"
-                  repeatCount="indefinite"
-                  keyTimes="0;0.53;0.55;0.65;0.67;1"
-                  values="0;0;1;1;0;0"
+                <text
+                  x="164.0"
+                  y="63.0"
+                  text-anchor="middle"
+                  fill="var(--ft)"
+                  style="font-family: inherit; font-size: 15px; font-weight: 600"
+                >
+                  Idle
+                </text>
+                <path d="M164 82V148" fill="none" stroke="var(--fm)" stroke-width="1.6" />
+                <path
+                  d="M-9 -4.5 0 0 -9 4.5Z"
+                  transform="translate(164 149) rotate(90)"
+                  fill="var(--fm)"
                 />
-              </rect>
-              <rect x="24" y="230" width="334" height="50" rx="6">
-                <animate
-                  attributeName="opacity"
-                  dur="12s"
-                  repeatCount="indefinite"
-                  keyTimes="0;0.75;0.77;0.85;0.87;1"
-                  values="0;0;1;1;0;0"
+                <text
+                  x="176"
+                  y="120"
+                  text-anchor="start"
+                  fill="var(--fs)"
+                  style="font-family: 'Geist Mono', monospace; font-size: 12.5px; font-weight: 400"
+                >
+                  fetch
+                </text>
+                <rect
+                  x="60"
+                  y="150"
+                  width="330"
+                  height="150"
+                  rx="16"
+                  fill="var(--f2)"
+                  stroke="var(--a)"
+                  stroke-width="2"
                 />
-              </rect>
-            </g>
-            <text x="30" y="72">
-              <tspan class="kw">class</tspan>
-              Fetch
-              <tspan class="kw">extends</tspan>
-              Machine {
-            </text>
-            <text x="44" y="98">
-              <tspan class="muted">@transition({ from: Idle, to: Loading })</tspan>
-            </text>
-            <!-- prettier-ignore -->
-            <text x="44" y="120"><tspan class="fn">fetch</tspan>() {}</text>
-            <text x="44" y="148">
-              <tspan class="muted">@transition({ from: Loading, to: Failed })</tspan>
-            </text>
-            <!-- prettier-ignore -->
-            <text x="44" y="170"><tspan class="fn">fail</tspan>() {}</text>
-            <text x="44" y="198">
-              <tspan class="muted">@transition({ from: Failed, to: Loading })</tspan>
-            </text>
-            <!-- prettier-ignore -->
-            <text x="44" y="220"><tspan class="fn">retry</tspan>() {}</text>
-            <text x="44" y="248">
-              <tspan class="muted">@transition({ from: Loading, to: Done })</tspan>
-            </text>
-            <!-- prettier-ignore -->
-            <text x="44" y="270"><tspan class="fn">resolve</tspan>(user) {}</text>
-            <text x="30" y="298">}</text>
-          </g>
-
-          <!-- The calls, lit as they are sent. -->
-          <g class="events">
-            <rect x="16" y="356" width="76" height="30" rx="15" />
-            <rect x="105" y="356" width="76" height="30" rx="15" />
-            <rect x="194" y="356" width="76" height="30" rx="15" />
-            <rect x="283" y="356" width="83" height="30" rx="15" />
-            <g class="lit">
-              <rect x="16" y="356" width="76" height="30" rx="15">
-                <animate
-                  attributeName="opacity"
-                  dur="12s"
-                  repeatCount="indefinite"
-                  keyTimes="0;0.09;0.11;0.19;0.21;1"
-                  values="0;0;1;1;0;0"
+                <text
+                  x="80"
+                  y="178"
+                  text-anchor="start"
+                  fill="var(--ft)"
+                  style="font-family: inherit; font-size: 15px; font-weight: 600"
+                >
+                  Loading
+                </text>
+                <rect
+                  x="84"
+                  y="206"
+                  width="118"
+                  height="52"
+                  rx="12"
+                  fill="var(--a)"
+                  stroke="var(--a)"
+                  stroke-width="1.5"
                 />
-              </rect>
-              <rect x="105" y="356" width="76" height="30" rx="15">
-                <animate
-                  attributeName="opacity"
-                  dur="12s"
-                  repeatCount="indefinite"
-                  keyTimes="0;0.31;0.33;0.41;0.43;1"
-                  values="0;0;1;1;0;0"
+                <text
+                  x="143.0"
+                  y="237.0"
+                  text-anchor="middle"
+                  fill="#fff"
+                  style="font-family: inherit; font-size: 15px; font-weight: 600"
+                >
+                  First
+                </text>
+                <path d="M202 232H254" fill="none" stroke="var(--fm)" stroke-width="1.6" />
+                <path
+                  d="M-9 -4.5 0 0 -9 4.5Z"
+                  transform="translate(255 232) rotate(0)"
+                  fill="var(--fm)"
                 />
-              </rect>
-              <rect x="194" y="356" width="76" height="30" rx="15">
-                <animate
-                  attributeName="opacity"
-                  dur="12s"
-                  repeatCount="indefinite"
-                  keyTimes="0;0.53;0.55;0.65;0.67;1"
-                  values="0;0;1;1;0;0"
+                <text
+                  x="228"
+                  y="222"
+                  text-anchor="middle"
+                  fill="var(--fs)"
+                  style="font-family: 'Geist Mono', monospace; font-size: 12.5px; font-weight: 400"
+                >
+                  3 s
+                </text>
+                <rect
+                  x="256"
+                  y="206"
+                  width="112"
+                  height="52"
+                  rx="12"
+                  fill="var(--f1)"
+                  stroke="var(--fl2)"
+                  stroke-width="1.5"
                 />
-              </rect>
-              <rect x="283" y="356" width="83" height="30" rx="15">
-                <animate
-                  attributeName="opacity"
-                  dur="12s"
-                  repeatCount="indefinite"
-                  keyTimes="0;0.75;0.77;0.85;0.87;1"
-                  values="0;0;1;1;0;0"
+                <text
+                  x="312.0"
+                  y="237.0"
+                  text-anchor="middle"
+                  fill="var(--ft)"
+                  style="font-family: inherit; font-size: 15px; font-weight: 600"
+                >
+                  Retrying
+                </text>
+                <text
+                  x="80"
+                  y="284"
+                  text-anchor="start"
+                  fill="var(--fm)"
+                  style="font-family: 'Geist Mono', monospace; font-size: 12.5px; font-weight: 400"
+                >
+                  invokes load()
+                </text>
+                <path d="M140 300V404" fill="none" stroke="var(--fm)" stroke-width="1.6" />
+                <path
+                  d="M-9 -4.5 0 0 -9 4.5Z"
+                  transform="translate(140 405) rotate(90)"
+                  fill="var(--fm)"
                 />
-              </rect>
-            </g>
-            <text x="54" y="376">fetch()</text>
-            <text x="143" y="376">fail()</text>
-            <text x="232" y="376">retry()</text>
-            <text x="324.5" y="376">resolve()</text>
-          </g>
-
-          <!-- The yard: ties under rails, and each transition's track lit while it is taken. -->
-          <g class="ties">
-            <use href="#track-fetch" />
-            <use href="#track-fail" />
-            <use href="#track-retry" />
-            <use href="#track-resolve" />
-          </g>
-          <g class="rails">
-            <use href="#track-fetch" />
-            <use href="#track-fail" />
-            <use href="#track-retry" />
-            <use href="#track-resolve" />
-          </g>
-          <g class="lit-track">
-            <use href="#track-fetch">
-              <animate
-                attributeName="opacity"
-                dur="12s"
-                repeatCount="indefinite"
-                keyTimes="0;0.09;0.11;0.19;0.21;1"
-                values="0;0;1;1;0;0"
-              />
-            </use>
-            <use href="#track-fail">
-              <animate
-                attributeName="opacity"
-                dur="12s"
-                repeatCount="indefinite"
-                keyTimes="0;0.31;0.33;0.41;0.43;1"
-                values="0;0;1;1;0;0"
-              />
-            </use>
-            <use href="#track-retry">
-              <animate
-                attributeName="opacity"
-                dur="12s"
-                repeatCount="indefinite"
-                keyTimes="0;0.53;0.55;0.65;0.67;1"
-                values="0;0;1;1;0;0"
-              />
-            </use>
-            <use href="#track-resolve">
-              <animate
-                attributeName="opacity"
-                dur="12s"
-                repeatCount="indefinite"
-                keyTimes="0;0.75;0.77;0.85;0.87;1"
-                values="0;0;1;1;0;0"
-              />
-            </use>
-          </g>
-          <text class="switch-label" x="582" y="262">switch</text>
-
-          <!-- The train: it waits in each state, under its node, and runs the track between. -->
-          <g class="train">
-            <circle class="train-glow" r="9" />
-            <circle r="5" />
-            <animateMotion
-              dur="12s"
-              repeatCount="indefinite"
-              calcMode="linear"
-              keyTimes="0;0.10;0.20;0.32;0.42;0.54;0.66;0.76;0.86;1"
-              keyPoints="0;0;0.13251;0.13251;0.35905;0.35905;0.77346;0.77346;1;1"
-            >
-              <mpath href="#route" />
-            </animateMotion>
-          </g>
-
-          <g class="nodes">
-            <rect x="518" y="62" width="104" height="36" rx="8" />
-            <rect x="518" y="172" width="104" height="36" rx="8" />
-            <rect x="418" y="312" width="104" height="36" rx="8" />
-            <rect x="618" y="312" width="104" height="36" rx="8" />
-          </g>
-          <g class="nodes-lit">
-            <rect x="518" y="62" width="104" height="36" rx="8">
-              <animate
-                attributeName="opacity"
-                dur="12s"
-                repeatCount="indefinite"
-                keyTimes="0;0.10;0.12;1"
-                values="1;1;0;0"
-              />
-            </rect>
-            <rect x="518" y="172" width="104" height="36" rx="8">
-              <animate
-                attributeName="opacity"
-                dur="12s"
-                repeatCount="indefinite"
-                keyTimes="0;0.19;0.21;0.31;0.33;0.65;0.67;0.75;0.77;1"
-                values="0;0;1;1;0;0;1;1;0;0"
-              />
-            </rect>
-            <rect x="418" y="312" width="104" height="36" rx="8">
-              <animate
-                attributeName="opacity"
-                dur="12s"
-                repeatCount="indefinite"
-                keyTimes="0;0.85;0.87;0.98;1"
-                values="0;0;1;1;0"
-              />
-            </rect>
-            <rect x="618" y="312" width="104" height="36" rx="8">
-              <animate
-                attributeName="opacity"
-                dur="12s"
-                repeatCount="indefinite"
-                keyTimes="0;0.41;0.43;0.53;0.55;1"
-                values="0;0;1;1;0;0"
-              />
-            </rect>
-          </g>
-          <g class="labels">
-            <text x="570" y="85">Idle</text>
-            <text x="570" y="195">Loading</text>
-            <text x="470" y="335">Done</text>
-            <text x="670" y="335">Failed</text>
-          </g>
-        </svg>
+                <text
+                  x="152"
+                  y="358"
+                  text-anchor="start"
+                  fill="var(--fs)"
+                  style="font-family: 'Geist Mono', monospace; font-size: 12.5px; font-weight: 400"
+                >
+                  done
+                </text>
+                <rect
+                  x="80"
+                  y="406"
+                  width="120"
+                  height="48"
+                  rx="12"
+                  fill="var(--f1)"
+                  stroke="var(--fl2)"
+                  stroke-width="1.5"
+                />
+                <text
+                  x="140.0"
+                  y="435.0"
+                  text-anchor="middle"
+                  fill="var(--ft)"
+                  style="font-family: inherit; font-size: 15px; font-weight: 600"
+                >
+                  Done
+                </text>
+                <path d="M310 300V404" fill="none" stroke="var(--fm)" stroke-width="1.6" />
+                <path
+                  d="M-9 -4.5 0 0 -9 4.5Z"
+                  transform="translate(310 405) rotate(90)"
+                  fill="var(--fm)"
+                />
+                <text
+                  x="298"
+                  y="358"
+                  text-anchor="end"
+                  fill="var(--fs)"
+                  style="font-family: 'Geist Mono', monospace; font-size: 12.5px; font-weight: 400"
+                >
+                  error
+                </text>
+                <rect
+                  x="250"
+                  y="406"
+                  width="120"
+                  height="48"
+                  rx="12"
+                  fill="var(--f1)"
+                  stroke="var(--fl2)"
+                  stroke-width="1.5"
+                />
+                <text
+                  x="310.0"
+                  y="435.0"
+                  text-anchor="middle"
+                  fill="var(--ft)"
+                  style="font-family: inherit; font-size: 15px; font-weight: 600"
+                >
+                  Failed
+                </text>
+                <path d="M370 430H470V226H392" fill="none" stroke="var(--fm)" stroke-width="1.6" />
+                <path
+                  d="M-9 -4.5 0 0 -9 4.5Z"
+                  transform="translate(391 226) rotate(180)"
+                  fill="var(--fm)"
+                />
+                <text
+                  x="482"
+                  y="322"
+                  text-anchor="start"
+                  fill="var(--fs)"
+                  style="font-family: 'Geist Mono', monospace; font-size: 12.5px; font-weight: 400"
+                >
+                  retry
+                </text>
+                <text
+                  x="482"
+                  y="341"
+                  text-anchor="start"
+                  fill="var(--fm)"
+                  style="font-family: 'Geist Mono', monospace; font-size: 12.5px; font-weight: 400"
+                >
+                  if retries
+                </text>
+                <text
+                  x="482"
+                  y="358"
+                  text-anchor="start"
+                  fill="var(--fm)"
+                  style="font-family: 'Geist Mono', monospace; font-size: 12.5px; font-weight: 400"
+                >
+                  are left
+                </text>
+                <text
+                  x="60"
+                  y="520"
+                  text-anchor="start"
+                  fill="var(--fm)"
+                  style="font-family: 'Geist Mono', monospace; font-size: 12.5px; font-weight: 400"
+                >
+                  npx switchyard diagram fetch.ts
+                </text>
+              </svg>
+            </div>
+          </div>
+          <span class="tg tl_" style="top: 104px; height: 24px"><code>@transition</code></span
+          ><span class="wire" style="left: 192px; top: 116px; width: 40px"></span
+          ><span class="pin" style="left: 228px; top: 112px"></span
+          ><span class="tg tl_" style="top: 288px; height: 24px"><code>@invoke</code></span
+          ><span class="wire" style="left: 192px; top: 300px; width: 40px"></span
+          ><span class="pin" style="left: 228px; top: 296px"></span
+          ><span class="tg tl_" style="top: 430px; height: 24px"><code>@after</code></span
+          ><span class="wire" style="left: 192px; top: 442px; width: 40px"></span
+          ><span class="pin" style="left: 228px; top: 438px"></span
+          ><span class="tg tr_" style="top: 188px; height: 24px">the running state</span
+          ><span class="wire" style="left: 1052px; top: 200px; width: 196px"></span
+          ><span class="pin" style="left: 1048px; top: 196px"></span
+          ><span class="tg tr_" style="top: 320px; height: 24px">guard</span
+          ><span class="wire" style="left: 1226px; top: 332px; width: 22px"></span
+          ><span class="pin" style="left: 1222px; top: 328px"></span
+          ><span class="tg tr_" style="top: 504px; height: 24px">the CLI</span
+          ><span class="wire" style="left: 968px; top: 516px; width: 280px"></span
+          ><span class="pin" style="left: 964px; top: 512px"></span>
+        </div>
       </div>
-    </header>
 
-    <main class="container">
-      <section id="why">
-        <p class="eyebrow">Why</p>
-        <h2>
-          A statechart that reads like the rest of your app<a
-            class="section-link"
-            href="#why"
-            aria-label="Link to “A statechart that reads like the rest of your app”"
-            >#</a
-          >
-        </h2>
-        <figure class="chart">
-          <img
-            src="fetch.svg"
-            alt="The Fetch machine's statechart: idle, loading (first, retrying, history), done, failed."
-          />
-          <figcaption>
-            This is the machine below. <code>npx switchyard diagram fetch.ts</code> draws it. In
-            your app, <code>&lt;SwitchyardDebug&gt;</code> draws it live.
-          </figcaption>
-        </figure>
-        <pre><code class="language-typescript">class FetchState extends State&lt;Attempt&gt; {
+      <main id="main">
+        <section class="px scn" id="why">
+          <div class="side">
+            <div>
+              <h2>
+                A statechart that reads like the rest of your app<a
+                  class="section-link"
+                  href="#why"
+                  aria-label="Link to “A statechart that reads like the rest of your app”"
+                  >#</a
+                >
+              </h2>
+              <p class="sub">
+                The diagram comes from the code. <code>npx switchyard diagram fetch.ts</code> draws
+                the chart below from this class. In your app,
+                <code>&lt;SwitchyardDebug&gt;</code> draws it live.
+              </p>
+            </div>
+            <div class="win">
+              <pre><code class="language-typescript">class FetchState extends State&lt;Attempt&gt; {
   private declare readonly brand: never
   static Idle = FetchState.of('idle')
   static Loading = FetchState.of('loading', { children: Attempt, history: 'shallow' })
@@ -519,44 +458,64 @@ class Fetch extends Machine&lt;FetchState&gt; {
   @after(3000, { from: Attempt.First, to: Attempt.Retrying })
   slow() {}
 }</code></pre>
-        <div class="cards">
-          <article>
-            <h3>States are real enums</h3>
-            <p>
-              Labels, icons and <code>@is()</code> predicates live on the state. Nested states are
-              their own enums, so each level stays exhaustive.
-            </p>
-          </article>
-          <article>
-            <h3>Events are methods</h3>
-            <p>
-              <code>fetch.retry()</code> sends the event, with the types of its signature. Guards
-              point at typed getters over your tracked fields. <code>can(FetchState.Loading)</code>
-              knows what the machine permits now.
-            </p>
-          </article>
-          <article>
-            <h3>The semantics are xstate's</h3>
-            <p>
-              Run-to-completion on the SCXML algorithm. Tests check it against xstate itself. You
-              can export to xstate JSON or SCXML, and import from them. You can also generate a
-              class from an xstate config.
-            </p>
-          </article>
-        </div>
-      </section>
+            </div>
+          </div>
+          <figure class="win chart">
+            <img
+              src="fetch.svg"
+              width="1143"
+              height="228"
+              alt="The Fetch machine's statechart: idle, loading (first, retrying, history), done, failed."
+            />
+          </figure>
+          <div class="win">
+            <div class="pn p3">
+              <div>
+                <h3>States are real enums</h3>
+                <p>
+                  Labels, icons and <code>@is()</code> predicates live on the state. Nested states
+                  are their own enums, so each level stays exhaustive.
+                </p>
+              </div>
+              <div>
+                <h3>Events are methods</h3>
+                <p>
+                  <code>fetch.retry()</code> sends the event, with the types of its signature.
+                  Guards point at typed getters over your tracked fields.
+                  <code>can(FetchState.Loading)</code>
+                  knows what the machine permits now.
+                </p>
+              </div>
+              <div>
+                <h3>The semantics are xstate's</h3>
+                <p>
+                  Run-to-completion on the SCXML algorithm. Tests check it against xstate itself.
+                  You can export to xstate JSON or SCXML, and import from them. You can also
+                  generate a class from an xstate config.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
 
-      <section id="ember">
-        <p class="eyebrow">Ember</p>
-        <h2>
-          Templates, services and tests know the machine<a
-            class="section-link"
-            href="#ember"
-            aria-label="Link to “Templates, services and tests know the machine”"
-            >#</a
-          >
-        </h2>
-        <pre><code class="language-handlebars">import { machine, send, can } from '@switchyard-ts/ember'
+        <section class="px scn" id="ember">
+          <div class="side flip">
+            <div>
+              <h2>
+                Templates, services and tests know the machine<a
+                  class="section-link"
+                  href="#ember"
+                  aria-label="Link to “Templates, services and tests know the machine”"
+                  >#</a
+                >
+              </h2>
+              <p class="sub">
+                Templates re-render on transitions. Services hold app-wide machines.
+                <code>await settled()</code> waits for invokes and timers.
+              </p>
+            </div>
+            <div class="win">
+              <pre><code class="language-handlebars">import { machine, send, can } from '@switchyard-ts/ember'
 
 export default class UserCard extends Component {
   fetch = machine(this, new Fetch()) // stops when the component is destroyed
@@ -567,31 +526,33 @@ export default class UserCard extends Component {
             {{on "click" (send this.fetch "retry")}}&gt;Retry&lt;/button&gt;
   &lt;/template&gt;
 }</code></pre>
-        <p>
-          Templates re-render on transitions. Services hold app-wide machines.
-          <code>await settled()</code> waits for invokes and timers.
-          <code>&lt;SwitchyardAnnouncer&gt;</code> tells screen readers what changed. Snapshots
-          restore across reloads, and <code>bindField</code> puts a state in a record or the URL. If
-          you already use <a href="guide/#/ember-concurrency">ember-concurrency</a>,
-          <code>@invoke</code> runs your tasks and cancels them when the state exits.
-          <a href="guide/#/ember">In Ember →</a>
-        </p>
-        <p>
-          You can also own the code, as with shadcn/ui.
-          <code>npx @switchyard-ts/cli add announcer</code> copies the source of
-          <code>&lt;SwitchyardAnnouncer&gt;</code> into your app, so that you can change it. The
-          copy still reads the machine through <code>@switchyard-ts/core</code>, and
-          <code>@switchyard-ts/ember</code> still tracks it.
-        </p>
-        <div class="pair">
-          <div>
-            <p class="label-above">Copy it in</p>
-            <pre><code class="language-bash">$ npx @switchyard-ts/cli add announcer
-Created app/switchyard/announcer.gts</code></pre>
+            </div>
           </div>
-          <div>
-            <p class="label-above">Your copy, in a template</p>
-            <pre><code class="language-handlebars">import { hash } from '@ember/helper'
+          <div class="cols">
+            <p>
+              <code>&lt;SwitchyardAnnouncer&gt;</code> tells screen readers what changed. Snapshots
+              restore across reloads, and <code>bindField</code> puts a state in a record or the
+              URL. If you already use <a href="guide/#/ember-concurrency">ember-concurrency</a>,
+              <code>@invoke</code> runs your tasks and cancels them when the state exits. Read
+              <a href="guide/#/ember">In Ember</a>.
+            </p>
+            <p>
+              You can also own the code, as with shadcn/ui.
+              <code>npx @switchyard-ts/cli add announcer</code> copies the source of
+              <code>&lt;SwitchyardAnnouncer&gt;</code> into your app, so that you can change it. The
+              copy still reads the machine through <code>@switchyard-ts/core</code>, and
+              <code>@switchyard-ts/ember</code> still tracks it.
+            </p>
+          </div>
+          <div class="pair">
+            <div class="win">
+              <div class="bar">Copy it in</div>
+              <pre><code class="language-bash">$ npx @switchyard-ts/cli add announcer
+Created app/switchyard/announcer.gts</code></pre>
+            </div>
+            <div class="win">
+              <div class="bar">Your copy, in a template</div>
+              <pre><code class="language-handlebars">import { hash } from '@ember/helper'
 import { SwitchyardAnnouncer } from 'my-app/switchyard/announcer'
 
 &lt;template&gt;
@@ -600,204 +561,323 @@ import { SwitchyardAnnouncer } from 'my-app/switchyard/announcer'
     @messages={{hash loading="Loading…" failed="The request failed."}}
   /&gt;
 &lt;/template&gt;</code></pre>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <section id="diagrams">
-        <p class="eyebrow">Diagrams</p>
-        <h2>
-          Diagrams drawn from the class<a
-            class="section-link"
-            href="#diagrams"
-            aria-label="Link to “Diagrams drawn from the class”"
-            >#</a
-          >
-        </h2>
-        <p>
-          Switchyard draws Mermaid for READMEs and pull requests, DOT, and SVG with an ELK layout.
-          It also draws a class-interface view with payload types, and the live actor tree. A live
-          in-app view lights up the active states. Draw them from the command line, at build time
-          with the Vite plugin, or in your app.
-          <a href="guide/#/diagrams">Diagrams →</a>
-        </p>
-      </section>
+        <section class="px scn" id="diagrams">
+          <div class="side">
+            <h2>
+              Diagrams drawn from the class<a
+                class="section-link"
+                href="#diagrams"
+                aria-label="Link to “Diagrams drawn from the class”"
+                >#</a
+              >
+            </h2>
+            <p class="lead">
+              Switchyard draws Mermaid for READMEs and pull requests, DOT, and SVG with an ELK
+              layout. It also draws a class-interface view with payload types, and the live actor
+              tree. A live in-app view lights up the active states. Draw them from the command line,
+              at build time with the Vite plugin, or in your app. Read
+              <a href="guide/#/diagrams">Diagrams</a>.
+            </p>
+          </div>
+        </section>
 
-      <section id="design">
-        <p class="eyebrow">Design</p>
-        <h2>
-          Try the machine before you build the screen<a
-            class="section-link"
-            href="#design"
-            aria-label="Link to “Try the machine before you build the screen”"
-            >#</a
-          >
-        </h2>
-        <p>
-          <code>switchyard design</code> turns a model, its words and a UI sketch into one page that
-          runs the real machine. It has a live chart, a live XML (SCXML) view and the reason for
-          each transition. Its walkthroughs are also checks. The same page shows the machine as
-          xstate JSON, Mermaid, a Drizzle table, a Prisma model and server code. The
-          <code>switchyard-design</code> skill writes one with a coding agent and can publish it as
-          a claude.ai artifact. The example below is an order with payment, as live XML.
-          <a href="guide/#/design">Design a machine →</a>
-        </p>
-        <iframe
-          class="design-frame"
-          src="guide/designs/order.html#tab=xml&amp;embed=machine"
-          title="An order machine as live SCXML: send an event and the active states are marked"
-          loading="lazy"
-        ></iframe>
-        <p>
-          <a href="guide/designs/order.html">Open the order design</a> ·
-          <a href="guide/designs/text-editor.html">Open the text editor design</a>
-        </p>
-      </section>
+        <section class="px scn" id="design">
+          <div class="side">
+            <h2>
+              Try the machine before you build the screen<a
+                class="section-link"
+                href="#design"
+                aria-label="Link to “Try the machine before you build the screen”"
+                >#</a
+              >
+            </h2>
+            <p class="lead">
+              <code>switchyard design</code> turns a model, its words and a UI sketch into one page
+              that runs the real machine. It has a live chart, a live XML (SCXML) view and the
+              reason for each transition. Its walkthroughs are also checks.
+            </p>
+          </div>
+          <div class="cols">
+            <p>
+              The same page shows the machine as xstate JSON, Mermaid, a Drizzle table, a Prisma
+              model and server code. The <code>switchyard-design</code> skill writes one with a
+              coding agent and can publish it as a claude.ai artifact.
+            </p>
+            <p>
+              The example below is an order with payment, as live XML. Send an event, and the active
+              states get a mark. Read <a href="guide/#/design">Design a machine</a>.
+            </p>
+          </div>
+          <iframe
+            class="design-frame"
+            src="guide/designs/order.html#tab=xml&amp;embed=machine"
+            title="An order machine as live SCXML: send an event and the active states are marked"
+            loading="lazy"
+          ></iframe>
+          <p class="note">
+            <a href="guide/designs/order.html">Open the order design</a> ·
+            <a href="guide/designs/text-editor.html">Open the text editor design</a>
+          </p>
+        </section>
 
-      <section id="testing">
-        <p class="eyebrow">Testing</p>
-        <h2>
-          Tests that walk each path of the machine<a
-            class="section-link"
-            href="#testing"
-            aria-label="Link to “Tests that walk each path of the machine”"
-            >#</a
-          >
-        </h2>
-        <p>
-          Tests get a manual clock for timers, and the checks <code>toBeIn</code> and
-          <code>assert.machineIn</code>. A coverage report shows the states and transitions that no
-          test reached. Model-based tests walk each path and drive the real UI through
-          <a href="https://ember-workbench.dev/harnessed/">harnessed</a>.
-          <a href="guide/#/testing">Testing →</a>
-        </p>
-        <p>
-          The design page is the reference for the end-to-end tests. Each state has a screen. Each
-          test compares the real screen with it. The page then marks each state pass, fail or not
-          reached. It counts the states, transitions and guard branches that the tests took.
-        </p>
-        <pre><code class="language-bash">npx switchyard design gherkin docs/machines/order --subject 'order card'
+        <section class="px scn" id="testing">
+          <div class="side">
+            <div>
+              <h2>
+                Tests that walk each path of the machine<a
+                  class="section-link"
+                  href="#testing"
+                  aria-label="Link to “Tests that walk each path of the machine”"
+                  >#</a
+                >
+              </h2>
+              <p class="sub">
+                Tests get a manual clock for timers, and the checks <code>toBeIn</code> and
+                <code>assert.machineIn</code>. A coverage report shows the states and transitions
+                that no test reached.
+              </p>
+            </div>
+            <div class="win">
+              <pre><code class="language-bash">npx switchyard design gherkin docs/machines/order --subject 'order card'
 npx switchyard design build docs/machines/order --run test-results/report.json
 # States 19 of 19 · Transitions 24 of 26 · Guard branches 3 of 4 · Screens that match 17 of 17</code></pre>
-      </section>
+            </div>
+          </div>
+          <div class="cols">
+            <p>
+              Model-based tests walk each path and drive the real UI through
+              <a href="https://ember-workbench.dev/harnessed/">harnessed</a>. Read
+              <a href="guide/#/testing">Testing</a>.
+            </p>
+            <p>
+              The design page is the reference for the end-to-end tests. Each state has a screen.
+              Each test compares the real screen with it. The page then marks each state pass, fail
+              or not reached. It counts the states, transitions and guard branches that the tests
+              took.
+            </p>
+          </div>
+        </section>
 
-      <section id="packages">
-        <p class="eyebrow">Packages</p>
-        <h2>
-          Packages<a class="section-link" href="#packages" aria-label="Link to “Packages”">#</a>
-        </h2>
-        <table>
-          <thead>
-            <tr>
-              <th>Package</th>
-              <th>For</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><code>@switchyard-ts/core</code></td>
-              <td>Machines, decorators, the interpreter, snapshots</td>
-            </tr>
-            <tr>
-              <td><code>@switchyard-ts/ember</code></td>
-              <td>
-                Tracking, lifetimes, helpers, waiters, <code>&lt;SwitchyardAnnouncer&gt;</code>,
-                <code>&lt;SwitchyardDebug&gt;</code>
-              </td>
-            </tr>
-            <tr>
-              <td><code>@switchyard-ts/ember-concurrency</code></td>
-              <td>
-                Run ember-concurrency tasks from <code>@invoke</code>, which cancels them when the
-                state exits
-              </td>
-            </tr>
-            <tr>
-              <td><code>@switchyard-ts/graph</code></td>
-              <td>Mermaid, DOT, SVG, interface and actor views, the live viewer</td>
-            </tr>
-            <tr>
-              <td><code>@switchyard-ts/test</code></td>
-              <td>Paths, coverage, matchers, a manual clock</td>
-            </tr>
-            <tr>
-              <td><code>@switchyard-ts/harnessed</code></td>
-              <td>Model-based tests through harnessed</td>
-            </tr>
-            <tr>
-              <td><code>@switchyard-ts/interop</code></td>
-              <td>xstate JSON and SCXML, both ways, codegen, Drizzle and Prisma</td>
-            </tr>
-            <tr>
-              <td><code>@switchyard-ts/inspector</code></td>
-              <td>The Stately Inspector</td>
-            </tr>
-            <tr>
-              <td><code>@switchyard-ts/cli</code></td>
-              <td>
-                <code>switchyard diagram|export|import|design</code>, a Vite plugin, and
-                <code>switchyard add</code>, which copies the source of a part into your app
-              </td>
-            </tr>
-            <tr>
-              <td><code>@switchyard-ts/eslint-plugin</code></td>
-              <td>
-                Unreachable states, unknown guards, non-exhaustive switches, <code>===</code> where
-                an <code>@is()</code> predicate belongs
-              </td>
-            </tr>
-            <tr>
-              <td><code>@switchyard-ts/skills</code></td>
-              <td>The authoring and design skills for coding agents</td>
-            </tr>
-          </tbody>
-        </table>
-        <h3>Or copy the source in</h3>
-        <p>
-          To change a part, copy its source into your app with <code>@switchyard-ts/cli</code>. Its
-          <code>add</code> command works as the <code>add</code> command of shadcn/ui does, with the
-          same options. It copies five parts: the announcer, the debug view, the resource, the
-          ember-concurrency adapter and the inspector connector. It installs the Switchyard packages
-          that a copy imports. To update a copy, run <code>add</code> again. It shows what changed,
-          and updates the copies that you did not change. It does not overwrite your edits without a
-          question.
-        </p>
-        <div class="pair">
-          <pre><code class="language-bash"># copy it in
+        <section class="px scn" id="packages">
+          <h2>
+            Packages<a class="section-link" href="#packages" aria-label="Link to “Packages”">#</a>
+          </h2>
+          <div class="tbl">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Package</th>
+                  <th scope="col">For</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><code>@switchyard-ts/core</code></th>
+                  <td>Machines, decorators, the interpreter, snapshots</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>@switchyard-ts/ember</code></th>
+                  <td>
+                    Tracking, lifetimes, helpers, waiters, <code>&lt;SwitchyardAnnouncer&gt;</code>,
+                    <code>&lt;SwitchyardDebug&gt;</code>
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>@switchyard-ts/ember-concurrency</code></th>
+                  <td>
+                    Run ember-concurrency tasks from <code>@invoke</code>, which cancels them when
+                    the state exits
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>@switchyard-ts/graph</code></th>
+                  <td>Mermaid, DOT, SVG, interface and actor views, the live viewer</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>@switchyard-ts/test</code></th>
+                  <td>Paths, coverage, matchers, a manual clock</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>@switchyard-ts/harnessed</code></th>
+                  <td>Model-based tests through harnessed</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>@switchyard-ts/interop</code></th>
+                  <td>xstate JSON and SCXML, both ways, codegen, Drizzle and Prisma</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>@switchyard-ts/inspector</code></th>
+                  <td>The Stately Inspector</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>@switchyard-ts/cli</code></th>
+                  <td>
+                    <code>switchyard diagram|export|import|design</code>, a Vite plugin, and
+                    <code>switchyard add</code>, which copies the source of a part into your app
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>@switchyard-ts/eslint-plugin</code></th>
+                  <td>
+                    Unreachable states, unknown guards, non-exhaustive switches,
+                    <code>===</code> where an <code>@is()</code> predicate belongs
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>@switchyard-ts/skills</code></th>
+                  <td>The authoring and design skills for coding agents</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="px scn" id="install">
+          <h2>
+            Install the packages, or copy the source in<a
+              class="section-link"
+              href="#install"
+              aria-label="Link to “Install the packages, or copy the source in”"
+              >#</a
+            >
+          </h2>
+          <div class="pair">
+            <div>
+              <h3>Install the packages</h3>
+              <p>
+                The core, the Ember add-on and real-enums. The guide starts with a whole machine:
+                read <a href="guide/">Getting started</a>.
+              </p>
+              <div class="win">
+                <div class="bar">Terminal</div>
+                <pre><code class="language-bash">npm i @switchyard-ts/core @switchyard-ts/ember @real-enums/core</code></pre>
+              </div>
+            </div>
+            <div>
+              <h3>Or copy the source in</h3>
+              <p>
+                Copy the source of a part into your app and own it. Read
+                <a href="guide/#/copy">Copy the source</a> for the parts, the options and the update
+                steps.
+              </p>
+              <div class="win">
+                <div class="bar">Terminal</div>
+                <pre><code class="language-bash"># copy it in
 npx @switchyard-ts/cli add announcer
 # later: what changed
 npx @switchyard-ts/cli add announcer --diff
 # take the new version
 npx @switchyard-ts/cli add announcer --overwrite</code></pre>
-          <pre><code class="language-javascript">// switchyard.json: the folder and a hash of each copy
+              </div>
+            </div>
+          </div>
+          <div class="cols">
+            <p>
+              The <code>add</code> command of <code>@switchyard-ts/cli</code> works as the
+              <code>add</code> command of shadcn/ui does, with the same options. It copies five
+              parts: the announcer, the debug view, the resource, the ember-concurrency adapter and
+              the inspector connector. It installs the Switchyard packages that a copy imports.
+            </p>
+            <p>
+              To update a copy, run <code>add</code> again. It shows what changed, and updates the
+              copies that you did not change. It does not overwrite your edits without a question.
+            </p>
+          </div>
+          <div class="win">
+            <pre><code class="language-javascript">// switchyard.json: the folder and a hash of each copy
 {
   "path": "app/switchyard",
   "files": { "announcer.gts": "d7e2…" }
 }</code></pre>
-        </div>
-        <p>
-          The guide page <a href="guide/#/copy">Copy the source</a> has the parts, the options and
-          the update steps.
-        </p>
-      </section>
-    </main>
+          </div>
+        </section>
+
+        <section class="px scn" id="family">
+          <h2>Works well with</h2>
+          <div class="win">
+            <ul class="pn p4 rel">
+              <li>
+                <a href="https://ember-workbench.dev/real-enums/"
+                  ><img
+                    src="https://ember-workbench.dev/images/logos/real-enums.svg"
+                    alt=""
+                    width="40"
+                    height="40"
+                  />
+                  <div>
+                    <h3>Real Enums</h3>
+                    <p>API strings as enums with behaviour</p>
+                  </div></a
+                >
+              </li>
+              <li>
+                <a href="https://ember-workbench.dev/spline/"
+                  ><img
+                    src="https://ember-workbench.dev/images/logos/spline.svg"
+                    alt=""
+                    width="40"
+                    height="40"
+                  />
+                  <div>
+                    <h3>Spline</h3>
+                    <p>Flowcharts and node editors</p>
+                  </div></a
+                >
+              </li>
+              <li>
+                <a href="https://ember-workbench.dev/skillsaw/"
+                  ><img
+                    src="https://ember-workbench.dev/images/logos/skillsaw.svg"
+                    alt=""
+                    width="40"
+                    height="40"
+                  />
+                  <div>
+                    <h3>Skillsaw</h3>
+                    <p>Skills for AI coding agents</p>
+                  </div></a
+                >
+              </li>
+              <li>
+                <a href="https://ember-workbench.dev/harnessed/"
+                  ><img
+                    src="https://ember-workbench.dev/images/logos/harnessed.svg"
+                    alt=""
+                    width="40"
+                    height="40"
+                  />
+                  <div>
+                    <h3>Harnessed</h3>
+                    <p>Test harnesses for components and pages</p>
+                  </div></a
+                >
+              </li>
+            </ul>
+          </div>
+        </section>
+      </main>
+    </div>
 
     <!-- workbench-footer: written by scripts/workbench-footer/footer.mjs; do not edit -->
     <!-- prettier-ignore -->
     <footer class="wb-footer">
 <div class="wb-inner">
 <div class="wb-row">
-<p class="wb-brand"><a class="wb-name" href="./"><img src="https://ember-workbench.dev/images/logos/switchyard.svg" alt="" width="24" height="24">switchyard</a> <span>MIT © <a class="wb-holder" href="https://joegaudet.com/"><img src="https://ember-workbench.dev/images/joe.webp" alt="" width="22" height="22">Joe Gaudet</a></span></p>
+<a class="wb-name" href="./"><img src="https://ember-workbench.dev/images/logos/switchyard.svg" alt="" width="30" height="30">switchyard</a>
 <ul class="wb-links">
 <li><a href="guide/">Guide</a></li>
 <li><a href="stories/">Stories</a></li>
+<li><a href="api/">API</a></li>
 <li><a href="https://github.com/ember-workbench/switchyard">GitHub</a></li>
 <li><a href="llms.txt">llms.txt</a></li>
 <li><a href="https://github.com/ember-workbench/switchyard/blob/main/CONTRIBUTING.md">Contributing</a></li>
 </ul>
+<a class="wb-search" data-workbench-search="footer" href="https://ember-workbench.dev/?q=" aria-label="Search all the tools"><svg viewBox="0 0 22 22" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="9.5" cy="9.5" r="6.5"/><path d="M14.5 14.5 20 20"/></svg><span class="wb-search-label">Search</span><span class="wb-search-key" aria-hidden="true"></span></a>
 </div>
-<div class="wb-family">
-<a href="https://ember-workbench.dev/"><img src="https://ember-workbench.dev/images/logo.svg" alt="" width="16" height="16"> Part of Ember Workbench</a>
 <div class="wb-kinds">
 <div class="wb-kind"><span>Libraries</span>
 <ul class="wb-tools" data-kind="library">
@@ -805,16 +885,20 @@ npx @switchyard-ts/cli add announcer --overwrite</code></pre>
 <li><a href="https://ember-workbench.dev/formwright/"><img src="https://ember-workbench.dev/images/logos/ember-formwright.svg" alt="" width="16" height="16">Formwright</a></li>
 <li><a href="https://ember-workbench.dev/lattice/"><img src="https://ember-workbench.dev/images/logos/ember-lattice.svg" alt="" width="16" height="16">Lattice</a></li>
 <li><a href="https://ember-workbench.dev/switchyard/" aria-current="page"><img src="https://ember-workbench.dev/images/logos/switchyard.svg" alt="" width="16" height="16">Switchyard</a></li>
-<li><a href="https://ember-workbench.dev/truss/"><img src="https://ember-workbench.dev/images/logos/truss.svg" alt="" width="16" height="16">Truss</a></li>
 <li><a href="https://ember-workbench.dev/dovetail/"><img src="https://ember-workbench.dev/images/logos/dovetail.svg" alt="" width="16" height="16">Dovetail</a></li>
+<li><a href="https://ember-workbench.dev/ledger/"><img src="https://ember-workbench.dev/images/logos/ledger.svg" alt="" width="16" height="16">Ledger</a></li>
+<li><a href="https://ember-workbench.dev/inlay/"><img src="https://ember-workbench.dev/images/logos/inlay.svg" alt="" width="16" height="16">Inlay</a></li>
 <li><a href="https://ember-workbench.dev/real-enums/"><img src="https://ember-workbench.dev/images/logos/real-enums.svg" alt="" width="16" height="16">Real Enums</a></li>
 <li><a href="https://ember-workbench.dev/millwork/"><img src="https://ember-workbench.dev/images/logos/millwork.svg" alt="" width="16" height="16">Millwork</a></li>
+<li><a href="https://ember-workbench.dev/truss/"><img src="https://ember-workbench.dev/images/logos/truss.svg" alt="" width="16" height="16">Truss</a></li>
 <li><a href="https://ember-workbench.dev/veneer/"><img src="https://ember-workbench.dev/images/logos/veneer.svg" alt="" width="16" height="16">Veneer</a></li>
 <li><a href="https://ember-workbench.dev/marquetry/"><img src="https://ember-workbench.dev/images/logos/ember-marquetry.svg" alt="" width="16" height="16">Marquetry</a></li>
 <li><a href="https://ember-workbench.dev/meridian/"><img src="https://ember-workbench.dev/images/logos/meridian.svg" alt="" width="16" height="16">Meridian</a></li>
 <li><a href="https://ember-workbench.dev/spline/"><img src="https://ember-workbench.dev/images/logos/spline.svg" alt="" width="16" height="16">Spline</a></li>
 <li><a href="https://ember-workbench.dev/scribe/"><img src="https://ember-workbench.dev/images/logos/scribe.svg" alt="" width="16" height="16">Scribe</a></li>
 <li><a href="https://ember-workbench.dev/harnessed/"><img src="https://ember-workbench.dev/images/logos/harnessed.svg" alt="" width="16" height="16">Harnessed</a></li>
+<li><a href="https://ember-workbench.dev/foreman/"><img src="https://ember-workbench.dev/images/logos/foreman.svg" alt="" width="16" height="16">Foreman</a></li>
+<li><a href="https://ember-workbench.dev/biscuit/"><img src="https://ember-workbench.dev/images/logos/biscuit.svg" alt="" width="16" height="16">Biscuit</a></li>
 </ul>
 </div>
 <div class="wb-kind"><span>Apps</span>
@@ -827,10 +911,19 @@ npx @switchyard-ts/cli add announcer --overwrite</code></pre>
 <div class="wb-kind"><span>Tooling</span>
 <ul class="wb-tools" data-kind="tooling">
 <li><a href="https://ember-workbench.dev/jig/"><img src="https://ember-workbench.dev/images/logos/jig.svg" alt="" width="16" height="16">Jig</a></li>
+<li><a href="https://ember-workbench.dev/till/"><img src="https://ember-workbench.dev/images/logos/till.svg" alt="" width="16" height="16">Till</a></li>
+<li><a href="https://ember-workbench.dev/railyard/"><img src="https://ember-workbench.dev/images/logos/railyard.svg" alt="" width="16" height="16">Railyard</a></li>
 <li><a href="https://ember-workbench.dev/skillsaw/"><img src="https://ember-workbench.dev/images/logos/skillsaw.svg" alt="" width="16" height="16">Skillsaw</a></li>
 </ul>
 </div>
 </div>
+<div class="wb-end">
+<p class="wb-brand">MIT © <a class="wb-holder" href="https://joegaudet.com/"><img src="https://ember-workbench.dev/images/joe.webp" alt="" width="22" height="22">Joe Gaudet</a></p>
+<p class="wb-family"><a href="https://ember-workbench.dev/"><img src="https://ember-workbench.dev/images/logo.svg" alt="" width="16" height="16"> Part of Ember Workbench</a></p>
+<ul class="wb-links">
+<li><a href="https://ember-workbench.dev/status/">Status</a></li>
+<li><a href="https://ember-workbench.dev/knowledge-base/">Knowledge base</a></li>
+</ul>
 </div>
 </div>
 </footer>

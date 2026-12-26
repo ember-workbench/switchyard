@@ -9,7 +9,7 @@ export const Example: TOC<{
   Blocks: { default: [] }
 }> = <template>
   <article class="example">
-    <header><strong>{{@title}}</strong> <small>live</small></header>
+    <header><strong class="example-title">{{@title}}</strong> <small>live</small></header>
     <div class="example-body">
       <div class="example-demo">{{yield}}</div>
       <SwitchyardDebug @machine={{@machine}} class="example-chart" />
