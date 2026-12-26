@@ -1,6 +1,6 @@
 {
   "name": "@switchyard-ts/cli",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "The switchyard command: diagrams, xstate/SCXML export and import, and add, which copies the source of the Ember parts into your app; plus a Vite plugin.",
   "keywords": [
     "statechart",

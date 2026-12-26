@@ -1,5 +1,15 @@
 # @switchyard-ts/ember
 
+## 0.9.1
+
+### Patch Changes
+
+- 5e1c744: The adapter warns one time when an app loads a second copy of `@switchyard-ts/ember`. The warning tells you to align the versions and to list `@switchyard-ts/ember` and `@switchyard-ts/core` in `peerDependencies`. It also finds a copy from 0.8.1 or earlier, after that copy starts its first `@after` timer.
+- Updated dependencies [100b336]
+- Updated dependencies [7dbbf8e]
+  - @switchyard-ts/core@0.9.1
+  - @switchyard-ts/graph@0.9.1
+
 ## 0.9.0
 
 ### Patch Changes

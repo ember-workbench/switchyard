@@ -1,5 +1,14 @@
 # @switchyard-ts/ember-concurrency
 
+## 0.9.1
+
+### Patch Changes
+
+- Updated dependencies [100b336]
+- Updated dependencies [5e1c744]
+  - @switchyard-ts/core@0.9.1
+  - @switchyard-ts/ember@0.9.1
+
 ## 0.9.0
 
 ### Patch Changes

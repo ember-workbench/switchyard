@@ -1,6 +1,6 @@
 {
   "name": "@switchyard-ts/core",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Statecharts as decorated classes, with real-enums for states.",
   "keywords": [
     "statechart",
