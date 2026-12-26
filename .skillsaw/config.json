@@ -11,7 +11,8 @@
   "quality": {
     "gate": {
       "min": 95,
-      "margin": 1
+      "margin": 1,
+      "packages": { "packages/test": 95 }
     }
   }
 }
