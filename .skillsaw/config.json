@@ -7,5 +7,11 @@
   },
   "tracker": {
     "pagesUrl": "https://ember-workbench.dev/switchyard"
+  },
+  "quality": {
+    "gate": {
+      "min": 95,
+      "margin": 1
+    }
   }
 }
