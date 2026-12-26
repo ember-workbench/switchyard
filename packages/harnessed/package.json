@@ -1,6 +1,6 @@
 {
   "name": "@switchyard-ts/harnessed",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Model-based tests for Switchyard machines, driven through harnessed component harnesses.",
   "keywords": [
     "statechart",

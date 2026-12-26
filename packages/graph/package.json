@@ -1,6 +1,6 @@
 {
   "name": "@switchyard-ts/graph",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Diagrams of Switchyard machines: Mermaid, DOT and ELK-laid-out SVG, plus interface and actor views.",
   "keywords": [
     "statechart",

@@ -1,5 +1,32 @@
 # @switchyard-ts/cli
 
+## 0.9.1
+
+### Patch Changes
+
+- 533fc07: Fixes in the CLI and the page of a design:
+
+  - The Vite plugin and `render` refuse a format that they do not know. Before, `?switchyard=png` gave a module with the text `undefined`.
+  - The page logs an event that sends other events, with what each one did. Before, the page stopped with a `TypeError`.
+  - The check of a tour names the machine when it has no regions.
+  - The filter of a livery logo removes more forms of script.
+
+- 3dd56ad: `add` finds the package manager of a monorepo: it looks for the lockfile, or for `packageManager`
+  in `package.json`, from the folder of your app up to the root of your Git repo. Before, it ran
+  `npm install` in an app of a pnpm, yarn or bun monorepo.
+
+  It also stops when the folder of `--cwd` does not exist, and when `--path` is empty and the record
+  has another path. It names the JSON file that is not valid, and it accepts a folder such as `..foo`.
+
+- Updated dependencies [100b336]
+- Updated dependencies [7dbbf8e]
+- Updated dependencies [dbcd72f]
+- Updated dependencies [8a1797a]
+  - @switchyard-ts/core@0.9.1
+  - @switchyard-ts/graph@0.9.1
+  - @switchyard-ts/interop@0.9.1
+  - @switchyard-ts/test@0.9.1
+
 ## 0.9.0
 
 ### Minor Changes

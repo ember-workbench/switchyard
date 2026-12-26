@@ -1,5 +1,15 @@
 # @switchyard-ts/harnessed
 
+## 0.9.1
+
+### Patch Changes
+
+- 63a2334: `modelTests` shows the value when a check or `matchScreen` throws something that is not an `Error`. Before, the message ended in `undefined`, or a `TypeError` replaced it.
+- Updated dependencies [100b336]
+- Updated dependencies [8a1797a]
+  - @switchyard-ts/core@0.9.1
+  - @switchyard-ts/test@0.9.1
+
 ## 0.9.0
 
 ### Minor Changes
