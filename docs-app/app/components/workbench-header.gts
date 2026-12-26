@@ -3,7 +3,7 @@ const WorkbenchHeader = <template>
 <header class="wb-header">
 <div class="wb-bar">
 <a class="wb-home" href="https://ember-workbench.dev/"><img src="https://ember-workbench.dev/images/logo.svg" alt="" width="26" height="26"><span>Ember Workbench</span></a>
-<a class="wb-tool" href="https://ember-workbench.dev/switchyard/"><img src="https://ember-workbench.dev/images/logos/switchyard.svg" alt="" width="26" height="26">switchyard</a>
+<a class="wb-tool" href="https://ember-workbench.dev/switchyard/"><img src="https://ember-workbench.dev/images/logos/switchyard.svg" alt="" width="26" height="26">Switchyard</a>
 <nav class="wb-nav" aria-label="Site">
 <ul>
 <li><a href="https://ember-workbench.dev/#tools">Tools</a></li>

@@ -3,7 +3,7 @@ const WorkbenchFooter = <template>
 <footer class="wb-footer">
 <div class="wb-inner">
 <div class="wb-row">
-<a class="wb-name" href="https://ember-workbench.dev/switchyard/"><img src="https://ember-workbench.dev/images/logos/switchyard.svg" alt="" width="30" height="30">switchyard</a>
+<a class="wb-name" href="https://ember-workbench.dev/switchyard/"><img src="https://ember-workbench.dev/images/logos/switchyard.svg" alt="" width="30" height="30">Switchyard</a>
 <ul class="wb-links">
 <li><a href="https://ember-workbench.dev/switchyard/">Home</a></li>
 <li><a href="https://ember-workbench.dev/switchyard/guide/">Guide</a></li>
