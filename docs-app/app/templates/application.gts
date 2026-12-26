@@ -1,5 +1,6 @@
 import { LinkTo } from '@ember/routing'
 import { pages } from 'docs-app/router'
+import WorkbenchHeader from 'docs-app/components/workbench-header'
 import WorkbenchFooter from 'docs-app/components/workbench-footer'
 import GuidePalette from 'docs-app/guide-palette'
 
@@ -7,20 +8,8 @@ import GuidePalette from 'docs-app/guide-palette'
 const WIDE = typeof matchMedia === 'function' && matchMedia('(min-width: 861px)').matches
 
 <template>
-  <header class="guide-header">
-    <a class="guide-brand" href="../">
-      <img src="./favicon.svg" alt="" width="26" height="26" />
-      <strong>switchyard</strong>
-      <span class="guide-tag">Guide</span>
-    </a>
-    <GuidePalette />
-    <nav aria-label="Site">
-      <a href="../">Home</a>
-      <LinkTo @route="demos">Demos</LinkTo>
-      <a href="../api/">API</a>
-      <a href="https://github.com/ember-workbench/switchyard">GitHub</a>
-    </nav>
-  </header>
+  <WorkbenchHeader />
+  <GuidePalette />
 
   <div class="guide-layout">
     <details class="guide-sidebar" open={{WIDE}}>
@@ -41,7 +30,7 @@ const WIDE = typeof matchMedia === 'function' && matchMedia('(min-width: 861px)'
       </nav>
     </details>
 
-    <main class="guide-main page">{{outlet}}</main>
+    <main class="guide-main guide-prose">{{outlet}}</main>
   </div>
 
   <WorkbenchFooter />

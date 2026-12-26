@@ -1,4 +1,5 @@
 import { Table } from '@ember-joinery/ember'
+import darkFrame from 'docs-app/modifiers/dark-frame'
 
 <template>
   <h1>Design a machine</h1>
@@ -27,7 +28,7 @@ npx switchyard-skills   # writes the skills and the state machine rule into .cla
     the log follow each event.
     <a href="./designs/order.html" target="_blank" rel="noopener">Open the full page</a>.
   </p>
-  <iframe class="design-frame" src="./designs/order.html" title="Order machine design" loading="lazy"></iframe>
+  <iframe class="design-frame" src="./designs/order.html" title="Order machine design" loading="lazy" {{darkFrame}}></iframe>
 
   <h2>The XML view</h2>
   <p>
@@ -36,7 +37,7 @@ npx switchyard-skills   # writes the skills and the state machine rule into .cla
     reason for each transition is a comment above it. The state ids are the paths on the chart. So a
     person or an agent can read the XML and the chart together.
   </p>
-  <iframe class="design-frame is-part" src="./designs/order.html#tab=xml&amp;embed=machine" title="The order machine as live SCXML" loading="lazy"></iframe>
+  <iframe class="design-frame is-part" src="./designs/order.html#tab=xml&amp;embed=machine" title="The order machine as live SCXML" loading="lazy" {{darkFrame}}></iframe>
   <p>
     The build reads the XML back with <code>fromScxml</code> and compares the states and the
     transitions with the model. A difference fails the check, so the XML is always correct.
@@ -60,7 +61,7 @@ npx switchyard-skills   # writes the skills and the state machine rule into .cla
       <t.Row><t.Cell>Server</t.Cell><t.Cell><code>toRowCodec</code></t.Cell><t.Cell><code>toRow</code> and <code>fromRow</code>: the row functions for the server.</t.Cell></t.Row>
     </t.Body>
   </Table>
-  <iframe class="design-frame is-part" src="./designs/order.html#tab=drizzle&amp;embed=machine" title="The order machine as a Drizzle table" loading="lazy"></iframe>
+  <iframe class="design-frame is-part" src="./designs/order.html#tab=drizzle&amp;embed=machine" title="The order machine as a Drizzle table" loading="lazy" {{darkFrame}}></iframe>
   <p>
     On the server, the same class makes each change. Load the row. Restore the machine. Send the
     event. Write the row back:
@@ -85,7 +86,7 @@ await db.transaction(async tx =&gt; &lbrace;
     independently. So each one is a region.
     <a href="./designs/text-editor.html" target="_blank" rel="noopener">Open the full page</a>.
   </p>
-  <iframe class="design-frame" src="./designs/text-editor.html" title="Text editor machine design" loading="lazy"></iframe>
+  <iframe class="design-frame" src="./designs/text-editor.html" title="Text editor machine design" loading="lazy" {{darkFrame}}></iframe>
 
   <h2>The three files</h2>
   <Table as |t|>

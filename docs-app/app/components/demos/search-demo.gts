@@ -6,7 +6,7 @@ import source from 'docs-app/search/people.ts?raw'
 
 <template>
   <article class="example">
-    <header><strong>Search people, with Scribe</strong> <small>live</small></header>
+    <header><strong class="example-title">Search people, with Scribe</strong> <small>live</small></header>
     <div class="example-demo">
       <Search @provider={{scribe.people}} @index={{people}} class="search-demo" as |s|>
         <s.Input placeholder="Search people" aria-label="Search people" />
