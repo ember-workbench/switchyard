@@ -71,7 +71,7 @@
     "@switchyard-ts/graph": "workspace:^",
     "@switchyard-ts/interop": "workspace:^",
     "@switchyard-ts/test": "workspace:^",
-    "esbuild": "^0.27.7"
+    "esbuild": "^0.28.1"
   },
   "peerDependenciesMeta": {
     "typescript": {
