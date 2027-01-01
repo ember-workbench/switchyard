@@ -161,6 +161,8 @@ describe('final states', () => {
   it('a final child of the root finishes the machine, which then ignores events', () => {
     const { log, t } = tracer()
     const m = createInterpreter({
+      // The root handles `e` when no active state does.
+      on: { e: { actions: [t('root')] } },
       states: {
         a: { on: { e: { target: 'end' } } },
         end: { type: 'final', exit: [t('exit end')] },
@@ -170,6 +172,7 @@ describe('final states', () => {
     m.send({ type: 'e' })
     expect(m.status).toBe('done')
     m.send({ type: 'e' })
+    expect(m.status).toBe('done')
     expect(m.configuration).toEqual(['end'])
     expect(log).toEqual([])
   })
