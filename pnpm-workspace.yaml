@@ -5,3 +5,11 @@ packages:
 
 allowBuilds:
   esbuild: true
+
+# One copy of Harnessed: Scribe's test support asks for ^0.10.0. From 0.11.0, each passed
+# `.should` check is a QUnit assertion, so a test with no check fails.
+overrides:
+  '@harnessed-ts/core': 0.11.0
+  '@harnessed-ts/dom': 0.11.0
+  '@harnessed-ts/mock': 0.11.0
+  '@harnessed-ts/should': 0.11.0

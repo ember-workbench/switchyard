@@ -6,7 +6,10 @@ import { createInterpreter, manualClock, type MachineConfig } from '../../src/in
 
 const config = (log: string[] = []): MachineConfig => ({
   states: {
-    idle: { on: { go: { target: 'editing.styles.italic' }, back: { target: 'editing.h' } } },
+    idle: {
+      entry: [() => void log.push('enter idle')],
+      on: { go: { target: 'editing.styles.italic' }, back: { target: 'editing.h' } },
+    },
     editing: {
       entry: [() => void log.push('enter editing')],
       on: { leave: { target: 'idle' } },
