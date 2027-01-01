@@ -216,6 +216,81 @@ it('does not read the name of a delay or an actor as an event descriptor', async
   expect(await taken(new Named(), 'go', 'load')).toEqual(['go', 'load'])
 })
 
+it('flashes the transition of a state whose name has a quote or a backslash', async () => {
+  class Odd extends State {
+    declare private readonly brand: never
+    static Quote = Odd.of('the "first"')
+    static Slash = Odd.of('a\\b')
+  }
+  class Names extends Machine<Odd> {
+    @transition({ from: Odd.Quote, to: Odd.Slash }) go() {}
+    @transition({ from: Odd.Slash, to: Odd.Quote }) back() {}
+  }
+  expect(await taken(new Names(), 'go', 'back')).toEqual(['go', 'back'])
+})
+
+it('tells a delay in milliseconds from a delay with digits in its name', async () => {
+  const clock = manualClock()
+  class Delays extends Work {
+    static override clock = clock
+    shortest = ''
+    get wait2() {
+      return this.shortest === 'wait2' ? 50 : 900
+    }
+    get '3rdTry'() {
+      return this.shortest === '3rdTry' ? 50 : 900
+    }
+    @transition({ event: 'stop', from: Job.Ready, to: Job.Failed }) onStop() {}
+    @after(100, { from: Job.Ready, to: Job.Failed }) inMs() {}
+    @after('wait2', { from: Job.Ready, to: Job.Failed }) named() {}
+    @after('3rdTry', { from: Job.Ready, to: Job.Failed }) third() {}
+  }
+  for (const [shortest, edge] of [
+    ['', 'after 100ms'],
+    ['wait2', 'after wait2'],
+    ['3rdTry', 'after 3rdTry'],
+  ] as const) {
+    await taken(Object.assign(new Delays(), { shortest }), 'go')
+    clock.advance(100)
+    expect(await diagram().allTaken(), edge).toEqual(['go', edge])
+    vi.useRealTimers()
+    document.body.replaceChildren()
+  }
+})
+
+it('matches an event descriptor by its full name, also when it has the word `after`', async () => {
+  class Words extends Work {
+    @transition({ event: 'err', from: Job.Ready, to: Job.Failed }) onErr() {}
+    @transition({ event: 'before after later', from: Job.Ready, to: Job.Failed }) onTime() {}
+    @transition({ event: 'error', from: Job.Ready, to: Job.Failed }) onError() {}
+  }
+  for (const [event, edge] of [
+    ['later', 'before after later'],
+    ['error', 'error'],
+  ] as const) {
+    expect(await taken(new Words(), 'go', event), event).toEqual(['go', edge])
+    vi.useRealTimers()
+    document.body.replaceChildren()
+  }
+})
+
+it('flashes no transition after it stops', async () => {
+  const m = new PendingFetch()
+  const off = await mountDiagram(host(document.createElement('div')), m)
+  off()
+  m.fetch('/user')
+  await diagram().allTaken.should.eql([])
+})
+
+it('does not stop the machine when the page removes the drawing', async () => {
+  const el = host(document.createElement('div'))
+  const m = new PendingFetch()
+  await mountDiagram(el, m)
+  el.replaceChildren()
+  m.fetch('/user')
+  expect(m.matches(FetchState.Loading)).toBe(true)
+})
+
 it('keeps the flash of a transition that is taken again', async () => {
   class Knob extends State {
     declare private readonly brand: never
@@ -278,4 +353,27 @@ it('<switchyard-diagram> stops when it leaves the page', async () => {
   await Promise.resolve()
   m.fetch('/user')
   expect(el.querySelector('[data-state=loading]')!.classList.contains('sy-active')).toBe(false)
+})
+
+it('<switchyard-diagram> stops following a machine when it gets a different one', async () => {
+  defineDiagramElement()
+  const el = host(document.createElement('switchyard-diagram') as SwitchyardDiagram)
+  const first = new PendingFetch()
+  el.machine = first
+  await diagram().drawn()
+  el.machine = new PendingFetch()
+  // Layouts end in the order that they start, so the second draw of `el` is over after this one.
+  await mountDiagram(document.createElement('div'), new PendingFetch())
+  first.fetch('/user')
+  await diagram().active.should.eql(['idle'])
+  await diagram().allTaken.should.eql([])
+})
+
+it('<switchyard-diagram> can leave the page before it gets a machine', () => {
+  defineDiagramElement()
+  const onError = vi.fn((e: ErrorEvent) => e.preventDefault())
+  window.addEventListener('error', onError)
+  host(document.createElement('switchyard-diagram')).remove()
+  window.removeEventListener('error', onError)
+  expect(onError).not.toHaveBeenCalled()
 })

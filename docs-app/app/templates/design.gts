@@ -26,7 +26,7 @@ npx switchyard-skills   # writes the skills and the state machine rule into .cla
     <a href="https://github.com/ember-workbench/switchyard/tree/main/docs-app/designs/order">three files</a>.
     Play a walkthrough, or click the buttons in the rendered UI. The chart, the state readout and
     the log follow each event.
-    <a href="./designs/order.html" target="_blank" rel="noopener">Open the full page</a>.
+    <a href="./designs/order.html" target="_blank" rel="noopener noreferrer">Open the full page</a>.
   </p>
   <iframe class="design-frame" src="./designs/order.html" title="Order machine design" loading="lazy" {{darkFrame}}></iframe>
 
@@ -84,7 +84,7 @@ await db.transaction(async tx =&gt; &lbrace;
   <p>
     A larger machine. The selection, the format toolbar, the find bar, the save and the mode change
     independently. So each one is a region.
-    <a href="./designs/text-editor.html" target="_blank" rel="noopener">Open the full page</a>.
+    <a href="./designs/text-editor.html" target="_blank" rel="noopener noreferrer">Open the full page</a>.
   </p>
   <iframe class="design-frame" src="./designs/text-editor.html" title="Text editor machine design" loading="lazy" {{darkFrame}}></iframe>
 

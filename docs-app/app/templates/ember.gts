@@ -10,8 +10,8 @@ export default class UserCard extends Component &lbrace;
   fetch = machine(this, new Fetch()) // started now, stopped when the component is destroyed
 
   &lt;template&gt;
-    \{{#if this.fetch.state.isLoading}}Loading…\{{/if}}
-    \{{#if (matches this.fetch FetchState.Done)}}\{{this.fetch.user}}\{{/if}}
+    \{{#if this.fetch.state.isLoading&rbrace;&rbrace;Loading…\{{/if&rbrace;&rbrace;
+    \{{#if (matches this.fetch FetchState.Done)&rbrace;&rbrace;\{{this.fetch.user&rbrace;&rbrace;\{{/if&rbrace;&rbrace;
     &lt;button disabled=\{{if (can this.fetch FetchState.Loading via=this.fetch.retry) false true}} \{{on "click" (send this.fetch "retry")}}&gt;Retry&lt;/button&gt;
   &lt;/template&gt;
 &rbrace;</code></pre>
@@ -28,7 +28,7 @@ export default class UserCard extends Component &lbrace;
   <pre><code class="language-typescript">import &lbrace; machineResource &rbrace; from '@switchyard-ts/ember/resource'
 
 &lt;template&gt;
-  \{{#let (machineResource Fetch) as |fetch|}}…\{{/let}}
+  \{{#let (machineResource Fetch) as |fetch|&rbrace;&rbrace;…\{{/let&rbrace;&rbrace;
 &lt;/template&gt;</code></pre>
   <p>To change it, copy its source into your app (<a href="#/copy">Copy the source</a>):</p>
   <pre><code class="language-bash">npx @switchyard-ts/cli add resource</code></pre>

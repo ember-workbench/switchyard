@@ -1,5 +1,15 @@
 import js from '@eslint/js'
+import emberTemplates from 'eslint-plugin-ember/configs/template-lint-migration'
+import ember from 'eslint-plugin-ember/recommended'
+import globals from 'globals'
 import tseslint from 'typescript-eslint'
+
+// The Ember packages, the guide and the test app.
+const emberFiles = [
+  'packages/{ember,ember-concurrency}/src/**/*.{ts,gts}',
+  'docs-app/{app,tests}/**/*.{ts,gts}',
+  'test-app/{app,jig,tests}/**/*.{ts,gts}',
+]
 
 export default tseslint.config(
   {
@@ -93,6 +103,31 @@ export default tseslint.config(
         tsconfigRootDir: import.meta.dirname,
       },
     },
+  },
+  // The `recommended` rules of the plugin, and the rules of ember-template-lint.
+  ...[ember.configs.base, ember.configs.gts, ...emberTemplates].map(config => ({
+    ...config,
+    files: emberFiles,
+  })),
+  {
+    // `.gts` needs the Ember parser. These rules do not use type information.
+    files: emberFiles,
+    languageOptions: {
+      parser: ember.parser,
+      parserOptions: { projectService: false, project: null },
+      globals: globals.browser,
+    },
+  },
+  {
+    // The pages of the guide show code in `<pre>`, where spaces align the comments.
+    files: ['docs-app/app/templates/*.gts'],
+    rules: { 'ember/template-no-whitespace-for-layout': 'off' },
+  },
+  {
+    // The stories page has no stylesheet, and only an inline style can replace the inline style
+    // that hides the announcer.
+    files: ['test-app/tests/stories/*.gts'],
+    rules: { 'ember/template-no-inline-styles': 'off' },
   },
   {
     // ember-cli loads addon-main.cjs with require(), so it is CommonJS.
