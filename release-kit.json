@@ -1,7 +1,0 @@
-{
-  "repo": "ember-workbench/switchyard",
-  "npm": {
-    "packages": "packages/*"
-  },
-  "pages": true
-}
